@@ -144,6 +144,7 @@ final class LauncherPanelController: NSObject {
         searchField.placeholderString = String(localized: "Search \(AppsMenuSource.allApps.title)")
         // Next time this opens, the list should be current.
         catalog.refreshIfStale(maxAge: 0)
+        reconcileLayout()
         reload()
 
         let front = NSWorkspace.shared.frontmostApplication
@@ -239,18 +240,22 @@ final class LauncherPanelController: NSObject {
         let layout = layoutStore.layout
         let unfiled = catalog.entries.filter { layout.reference(for: $0, catalog: catalog.entries) == nil }.count
         statusButton.title = String(localized: "Unfiled apps") + " · \(unfiled)"
-        statusButton.isHidden = !showingDesktop || folderID != nil
+        statusButton.isHidden = true
         viewOptions.isHidden = false
         folderBackButton.isHidden = !showingDesktop || folderID == nil
         if let id = folderID, case .folder(let folder)? = layout.items.first(where: { $0.id == id }) {
             folderBackButton.title = "‹ " + folder.title
         } else { folderID = nil }
+        let documentChanged = scrollView.documentView !== (showingDesktop ? grid as NSView : tableView as NSView)
+        if documentChanged {
+            scrollView.documentView = nil
+            scrollView.contentView.setBoundsOrigin(.zero)
+            scrollView.documentView = showingDesktop ? grid : tableView
+        }
         if showingDesktop {
-            if scrollView.documentView !== grid { scrollView.documentView = grid }
             emptyLabel.stringValue = String(localized: "Add apps from All Apps or use the desktop menu.")
             emptyLabel.isHidden = !layout.items.isEmpty || folderID != nil
         } else {
-            if scrollView.documentView !== tableView { scrollView.documentView = tableView }
             emptyLabel.stringValue = emptyMessage
             emptyLabel.isHidden = !rows.isEmpty
             tableView.reloadData()
@@ -259,6 +264,12 @@ final class LauncherPanelController: NSObject {
         scrollView.isHidden = false
         layoutPanel()
         refreshGrid()
+        if documentChanged {
+            scrollView.contentView.scroll(to: .zero)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            scrollView.contentView.needsDisplay = true
+            scrollView.needsDisplay = true
+        }
     }
 
     private func refreshGrid() {
@@ -271,7 +282,7 @@ final class LauncherPanelController: NSObject {
 
     private func reconcileLayout() {
         var next = layoutStore.layout
-        next.reconcile(with: catalog.entries)
+        next.includeInstalledApps(catalog.entries)
         if next != layoutStore.layout { saveLayout(next, reload: false) }
     }
 
@@ -916,18 +927,6 @@ private extension LauncherPanelController {
 
     @objc func showOptions() {
         let menu = managedMenu()
-        menu.addItem(command(String(localized: "Add Dock Favorites")) { [weak self] in
-            guard let self else { return }
-            self.editLayout { layout in
-                for url in self.favorites() {
-                    if let entry = self.catalog.entries.first(where: { $0.url?.standardizedFileURL == url.standardizedFileURL }) {
-                        if layout.reference(for: entry, catalog: self.catalog.entries) == nil {
-                            layout.add(entry, catalog: self.catalog.entries)
-                        }
-                    }
-                }
-            }
-        })
         menu.addItem(command(String(localized: "New Folder")) { [weak self] in self?.newFolder() })
         menu.addItem(.separator())
         for (source, title) in [(AppsMenuSource.allApps, String(localized: "All Apps")),
@@ -1021,7 +1020,7 @@ private extension LauncherPanelController {
         let size = NSMenuItem(title: String(localized: "Folder Size"), action: nil, keyEquivalent: "")
         size.submenu = sizes
         menu.addItem(size)
-        menu.addItem(command(String(localized: "Dissolve Folder")) { [weak self] in
+        menu.addItem(command(String(localized: "Delete Folder")) { [weak self] in
             self?.folderID = nil
             self?.editLayout { $0.dissolve(folder.id) }
         })
@@ -1048,9 +1047,6 @@ private extension LauncherPanelController {
         })
         menu.addItem(.separator())
         if let app {
-            menu.addItem(command(String(localized: "Remove from Desktop")) { [weak self] in
-                self?.editLayout { $0.removeApp(app.id) }
-            })
             if layoutStore.layout.items.contains(where: { item in
                 if case .folder(let folder) = item { return folder.apps.contains(where: { $0.id == app.id }) }
                 return false

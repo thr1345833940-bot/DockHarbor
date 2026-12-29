@@ -31,7 +31,6 @@
 "Acknowledgements" = "Agradecimientos";
 "Activate the first ten cells with %@" = "Activar los primeros diez elementos con %@";
 "Add Application Scan Folder" = "Añadir carpeta de búsqueda de apps";
-"Add Dock Favorites" = "Añadir favoritos del Dock";
 "Add Separator" = "Añadir separador";
 "Add apps from All Apps or use the desktop menu." = "Añade apps desde Todas las apps o desde el menú del escritorio.";
 "Add to Desktop" = "Añadir al escritorio";
@@ -110,7 +109,7 @@
 "Dial" = "Analógico";
 "Digital" = "Digital";
 "Displays" = "Pantallas";
-"Dissolve Folder" = "Disolver carpeta";
+"Delete Folder" = "Eliminar carpeta";
 "Do you want DockHarbor to replace your Dock?" = "¿Quieres que DockHarbor reemplace tu Dock?";
 "Dock" = "Dock";
 "DockHarbor %@ is available." = "DockHarbor %@ está disponible.";

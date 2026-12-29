@@ -31,7 +31,6 @@
 "Acknowledgements" = "謝辞";
 "Activate the first ten cells with %@" = "%@で最初の10項目を選択";
 "Add Application Scan Folder" = "アプリの検索フォルダを追加";
-"Add Dock Favorites" = "Dockのお気に入りを追加";
 "Add Separator" = "区切りを追加";
 "Add apps from All Apps or use the desktop menu." = "「すべてのアプリ」またはデスクトップメニューからアプリを追加します。";
 "Add to Desktop" = "デスクトップに追加";
@@ -110,7 +109,7 @@
 "Dial" = "アナログ";
 "Digital" = "デジタル";
 "Displays" = "ディスプレイ";
-"Dissolve Folder" = "フォルダを解除";
+"Delete Folder" = "フォルダを削除";
 "Do you want DockHarbor to replace your Dock?" = "DockHarborでDockを置き換えますか？";
 "Dock" = "Dock";
 "DockHarbor %@ is available." = "DockHarbor %@が利用できます。";

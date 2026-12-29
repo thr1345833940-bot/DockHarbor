@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// A scrollable AppKit grid with ordinary app buttons and multi-cell folders. Coordinates stay
 /// local to the panel, including the folder view, so dragging never creates another window.
@@ -158,7 +159,10 @@ final class LauncherGridView: NSView {
     }
 
     private func folderTile(_ folder: LauncherFolder, frame: NSRect) -> NSView {
-        let tile = NSView(frame: frame)
+        let tile = LauncherFolderTile(frame: frame)
+        tile.onMenu = { [weak self, weak tile] event in
+            if let tile { self?.onMenu?(folder.id, tile, event) }
+        }
         tile.wantsLayer = true
         tile.layer?.cornerRadius = 13
         tile.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
@@ -166,6 +170,14 @@ final class LauncherGridView: NSView {
         if folder.style == .compact1x1 || frame.width < pitch * 1.5 {
             let button = makeButton(id: folder.id, name: folder.title, frame: tile.bounds,
                                     icon: preview(folder.apps), action: { [weak self] in self?.onOpenFolder?(folder) })
+            button.autoresizingMask = [.width, .height]
+            tile.addSubview(button)
+            return tile
+        }
+        if folder.apps.isEmpty {
+            let button = makeButton(id: folder.id, name: folder.title, frame: tile.bounds,
+                                    icon: emptyFolderIcon(size: 48), action: { [weak self] in self?.onOpenFolder?(folder) })
+            button.imageScaling = .scaleNone
             button.autoresizingMask = [.width, .height]
             tile.addSubview(button)
             return tile
@@ -192,7 +204,7 @@ final class LauncherGridView: NSView {
                     if let button { self?.onMenu?(app.id, button, event) }
                 }
                 tile.addSubview(button)
-            } else if index == capacity {
+            } else if index == capacity && folder.apps.count > capacity {
                 let rest = Array(folder.apps.dropFirst(capacity))
                 let button = makeButton(id: folder.id, name: String(localized: "Open Folder"),
                                         frame: buttonFrame, icon: preview(rest),
@@ -220,10 +232,16 @@ final class LauncherGridView: NSView {
             image(app, size: 19).draw(in: rect)
         }
         if apps.isEmpty {
-            NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?.draw(in: NSRect(x: 10, y: 10, width: 26, height: 26))
+            emptyFolderIcon(size: 32).draw(in: NSRect(x: 7, y: 7, width: 32, height: 32))
         }
         result.unlockFocus()
         return result
+    }
+
+    private func emptyFolderIcon(size: CGFloat) -> NSImage {
+        let icon = NSWorkspace.shared.icon(for: .folder).copy() as? NSImage ?? NSImage()
+        icon.size = NSSize(width: size, height: size)
+        return icon
     }
 
     private func start(_ id: UUID, event: NSEvent) {
@@ -362,6 +380,12 @@ private final class LauncherGridButton: NSButton {
     }
     override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
     override func accessibilityPerformPress() -> Bool { onActivate?(); return true }
+}
+
+@MainActor
+private final class LauncherFolderTile: NSView {
+    var onMenu: ((NSEvent) -> Void)?
+    override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
 }
 
 /// Root items remain visible beneath an open folder, but only the foreground is interactive.

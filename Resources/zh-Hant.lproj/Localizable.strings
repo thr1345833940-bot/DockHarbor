@@ -31,7 +31,6 @@
 "Acknowledgements" = "致謝";
 "Activate the first ten cells with %@" = "使用 %@ 啟用前十個單元格";
 "Add Application Scan Folder" = "新增應用掃描目錄";
-"Add Dock Favorites" = "新增 Dock 固定應用";
 "Add Separator" = "新增分隔線";
 "Add apps from All Apps or use the desktop menu." = "從全部應用新增應用，或使用桌面選單。";
 "Add to Desktop" = "新增到桌面";
@@ -110,7 +109,7 @@
 "Dial" = "模擬錶盤";
 "Digital" = "數字";
 "Displays" = "顯示器";
-"Dissolve Folder" = "解散資料夾";
+"Delete Folder" = "刪除資料夾";
 "Do you want DockHarbor to replace your Dock?" = "要讓 DockHarbor 替代系統 Dock 嗎？";
 "Dock" = "Dock";
 "DockHarbor %@ is available." = "DockHarbor %@ 已推出。";

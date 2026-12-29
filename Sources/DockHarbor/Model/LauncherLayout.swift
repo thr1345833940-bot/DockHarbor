@@ -160,6 +160,24 @@ struct LauncherLayout: Codable, Equatable, Sendable {
         }
     }
 
+    /// Include every installed application while preserving the user's folders and order.
+    /// Temporarily missing entries remain in place so updates do not erase arrangements.
+    mutating func includeInstalledApps(_ catalog: [CatalogEntry]) {
+        reconcile(with: catalog)
+        let existing = Set(applications.compactMap { $0.resolve(in: catalog)?.url?.standardizedFileURL.path })
+        let counts = Dictionary(grouping: catalog.compactMap { entry -> String? in entry.bundleID }, by: { $0 })
+            .mapValues(\.count)
+        var seen = existing
+        let ordered = catalog.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        for entry in ordered {
+            guard case .launch = entry.action, let url = entry.url,
+                  seen.insert(url.standardizedFileURL.path).inserted else { continue }
+            var app = LauncherApplication(entry)
+            if let id = app.bundleID, counts[id, default: 0] > 1 { app.pathBound = true }
+            items.append(.app(app))
+        }
+    }
+
     /// Imported files must not duplicate identities or introduce a future schema.
     var isValid: Bool {
         let ids = items.map(\.id)

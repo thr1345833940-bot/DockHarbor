@@ -130,3 +130,19 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     grid.configure(items: items, catalog: entries, folderID: folder.id, width: 340, height: 280)
     #expect(grid.subviews.count == 2)
 }
+
+@Test func desktopIncludesAllAppsWithoutChangingFoldersOrDuplicatingEntries() {
+    let entries = ["Alpha", "Beta", "Gamma"].map { launcherEntry($0, bundleID: "test.\($0)") }
+    var layout = LauncherLayout()
+    layout.includeInstalledApps(Array(entries.prefix(2)))
+    let ids = layout.items.map(\.id)
+    layout.merge(ids[0], into: ids[1], title: "My folder")
+    let folderID = layout.items[0].id
+    layout.includeInstalledApps(entries)
+    #expect(layout.items.count == 2)
+    #expect(layout.items[0].id == folderID)
+    #expect(layout.applications.count == 3)
+    let snapshot = layout
+    layout.includeInstalledApps(entries)
+    #expect(layout == snapshot)
+}

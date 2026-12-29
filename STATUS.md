@@ -26,3 +26,11 @@ Review the local app and docs site (run `make docs` from the project root). Afte
 - Fixed clock menu dispatch, stale badge/progress completions with per-request tokens, and medium-app path matching and broken-link replacement. Real files and live links are preserved.
 - Localized power cancellation and copyright notices, added JSON filtering and deferred desktop import confirmation. Corrected the packaging comment.
 - Full make test passed with 717 tests (678 app, 26 DockPrefsKit, 13 TrashKit). Release built, strict signature verified and installed at the standard local Applications path. Eskele was quit normally before launching DockHarbor. Accessibility and interactive acceptance await the user's permission grant.
+
+
+## Desktop and folder refinements
+
+- The Desktop now includes every installed application automatically. Existing folders and ordering are preserved, and newly discovered apps are appended. All Apps remains the secondary categorized and searchable view.
+- Empty folders use the macOS folder icon. Folder tiles no longer show an Open Folder tile when there is no overflow. The folder context menu now explicitly offers Delete Folder, which returns its apps to the desktop without uninstalling them.
+- Reset the scroll position when switching between desktop and list views. Added a layout preservation and duplicate prevention test.
+- Full make test passed with 718 tests. The release bundle passed strict signature verification and was installed at the existing local application path using the persistent signing identity. Interactive appearance and permission retention still need user verification.

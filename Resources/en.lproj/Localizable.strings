@@ -1640,7 +1640,6 @@
 
 "Add Application Scan Folder" = "Add Application Scan Folder";
 
-"Add Dock Favorites" = "Add Dock Favorites";
 
 "Add apps from All Apps or use the desktop menu." = "Add apps from All Apps or use the desktop menu.";
 
@@ -1664,7 +1663,7 @@
 
 "Desktop Options" = "Desktop Options";
 
-"Dissolve Folder" = "Dissolve Folder";
+"Delete Folder" = "Delete Folder";
 
 "Export Desktop Layout" = "Export Desktop Layout";
 

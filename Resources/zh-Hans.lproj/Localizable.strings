@@ -1640,7 +1640,6 @@
 
 "Add Application Scan Folder" = "添加应用扫描目录";
 
-"Add Dock Favorites" = "添加 Dock 固定应用";
 
 "Add apps from All Apps or use the desktop menu." = "从全部应用添加应用，或使用桌面菜单。";
 
@@ -1664,7 +1663,7 @@
 
 "Desktop Options" = "桌面选项";
 
-"Dissolve Folder" = "解散文件夹";
+"Delete Folder" = "删除文件夹";
 
 "Export Desktop Layout" = "导出桌面布局";
 
