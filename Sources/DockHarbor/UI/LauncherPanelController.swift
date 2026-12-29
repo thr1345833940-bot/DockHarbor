@@ -251,6 +251,12 @@ final class LauncherPanelController: NSObject {
         } else { folderID = nil }
         let documentChanged = scrollView.documentView !== (showingDesktop ? grid as NSView : tableView as NSView)
         if documentChanged {
+            if showingDesktop {
+                // Tear down table rows before swapping documentView so NSTableView cannot leave
+                // any stale header/group views attached to scrollView's clip view.
+                rows = []
+                tableView.reloadData()
+            }
             scrollView.documentView = nil
             scrollView.contentView.setBoundsOrigin(.zero)
             scrollView.documentView = showingDesktop ? grid : tableView
@@ -523,6 +529,7 @@ final class LauncherPanelController: NSObject {
         searchField.focusRingType = .none
 
         tableView.headerView = nil
+        tableView.floatsGroupRows = false
         tableView.backgroundColor = .clear
         tableView.style = .plain
         tableView.gridStyleMask = []
@@ -541,6 +548,8 @@ final class LauncherPanelController: NSObject {
 
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
@@ -1149,9 +1158,19 @@ private extension LauncherPanelController {
                     }
                     self.catalog.forget(url: url)
                 }
-                if !result.failures.isEmpty {
+                if !result.wasCancelled, !result.failures.isEmpty {
                     let detail = result.failures.map { "\($0.url.lastPathComponent): \($0.reason)" }.joined(separator: "\n")
-                    self.showMessage(String(localized: "Could not move application to Trash"), detail: detail)
+                    let alert = NSAlert()
+                    alert.messageText = String(localized: "Could not move application to Trash")
+                    alert.informativeText = detail
+                    alert.addButton(withTitle: String(localized: "Show in Finder"))
+                    alert.addButton(withTitle: String(localized: "OK"))
+                    self.present(alert) { [weak self] response in
+                        if response == .alertFirstButtonReturn {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                            self?.close(didLaunch: true)
+                        }
+                    }
                 }
             },
             onDismiss: { [weak self] in

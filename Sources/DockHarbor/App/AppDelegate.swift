@@ -1369,15 +1369,18 @@ extension AppDelegate: BarContentViewDelegate {
                     self.catalog.forget(url: ref.url)
                     self.model.rebuild()
                 }
-                if !result.failures.isEmpty {
+                if !result.wasCancelled, !result.failures.isEmpty {
                     NSApp.activate()
                     let alert = NSAlert()
                     alert.messageText = String(localized: "Could not move application to Trash")
                     alert.informativeText = result.failures
                         .map { "\($0.url.lastPathComponent): \($0.reason)" }
                         .joined(separator: "\n")
+                    alert.addButton(withTitle: String(localized: "Show in Finder"))
                     alert.addButton(withTitle: String(localized: "OK"))
-                    alert.runModal()
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.activateFileViewerSelecting([ref.url])
+                    }
                 }
             })
         sheet.present(on: nil)

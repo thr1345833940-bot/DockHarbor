@@ -232,9 +232,7 @@ final class UninstallSheetController: NSObject {
 
             let snapshot = self.items
             let appURL = self.target.appURL
-            let result = await Task.detached(priority: .userInitiated) {
-                AppUninstallerService.moveSelectedToTrash(items: snapshot, appURL: appURL)
-            }.value
+            let result = await AppUninstallerService.moveSelectedToTrash(items: snapshot, appURL: appURL)
 
             self.isRemoving = false
             self.progressIndicator.stopAnimation(nil)

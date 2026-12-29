@@ -5,12 +5,14 @@ public enum TrashError: Error, LocalizedError {
     case scriptFailed(String)
     case notPermitted
     case timedOut
+    case userCancelled
 
     public var errorDescription: String? {
         switch self {
-        case .scriptFailed(let message): "Could not empty the Trash: \(message)"
-        case .notPermitted: "DockHarbor needs permission to control Finder in order to empty the Trash."
+        case .scriptFailed(let message): "Could not complete Trash operation: \(message)"
+        case .notPermitted: "DockHarbor needs permission to control Finder for this Trash operation."
         case .timedOut: "Finder did not reply in time."
+        case .userCancelled: "Operation was cancelled."
         }
     }
 }
@@ -159,11 +161,60 @@ public enum Trash {
         }
     }
 
-    private static func emptyError(code: Int, message: String) -> TrashError {
+    /// Asks Finder to move items to the Trash via AppleEvent (`core`/`delo`).
+    ///
+    /// Required for `root:wheel` and Mac App Store bundles in `/Applications`, where direct
+    /// `FileManager.trashItem` calls fail with permission errors while Finder presents macOS's
+    /// native Touch ID / administrator authentication prompt and preserves "Put Back".
+    public static func deleteViaFinder(_ urls: [URL]) async throws {
+        guard !urls.isEmpty else { return }
+        try await Task.detached(priority: .userInitiated) {
+            try sendDeleteEvent(urls)
+        }.value
+    }
+
+    private static func sendDeleteEvent(_ urls: [URL]) throws {
+        let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEDelete),
+            targetDescriptor: target,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID))
+        if urls.count == 1, let first = urls.first {
+            event.setParam(NSAppleEventDescriptor(fileURL: first), forKeyword: AEKeyword(keyDirectObject))
+        } else {
+            let list = NSAppleEventDescriptor.list()
+            for (index, url) in urls.enumerated() {
+                list.insert(NSAppleEventDescriptor(fileURL: url), at: index + 1)
+            }
+            event.setParam(list, forKeyword: AEKeyword(keyDirectObject))
+        }
+        let reply: NSAppleEventDescriptor
+        do {
+            reply = try event.sendEvent(options: [.waitForReply, .canInteract], timeout: 120)
+        } catch {
+            let nsError = error as NSError
+            throw trashEventError(code: nsError.code, message: nsError.localizedDescription)
+        }
+        if let code = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value,
+           code != 0 {
+            let message = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString))?.stringValue
+                ?? "error \(code)"
+            throw trashEventError(code: Int(code), message: message)
+        }
+    }
+
+    private static func trashEventError(code: Int, message: String) -> TrashError {
         switch code {
+        case Int(userCanceledErr): .userCancelled
         case Int(errAEEventNotPermitted): .notPermitted
         case Int(errAETimeout): .timedOut
         default: .scriptFailed(message)
         }
+    }
+
+    private static func emptyError(code: Int, message: String) -> TrashError {
+        trashEventError(code: code, message: message)
     }
 }

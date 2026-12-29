@@ -124,4 +124,33 @@ import Testing
         #expect(AppUninstallerService.isSafeNameForMatching("Spotify"))
         #expect(AppUninstallerService.isSafeNameForMatching("微信"))
     }
+
+    @Test func appFailureOrCancellationLeavesLeftoversUntouched() async {
+        let appURL = URL(fileURLWithPath: "/Applications/Protected.app")
+        let leftoverURL = URL(fileURLWithPath: "/Users/test/Library/Application Support/Protected")
+        let items = [
+            UninstallItem(url: appURL, kind: .application, sizeBytes: 100, isSelected: true),
+            UninstallItem(url: leftoverURL, kind: .applicationSupport, sizeBytes: 50, isSelected: true),
+        ]
+
+        // Failure on the app bundle must stop before touching leftovers.
+        let failResult = await AppUninstallerService.moveSelectedToTrash(items: items, appURL: appURL) { urls in
+            #expect(urls == [appURL])
+            return ([], [(appURL, "Permission denied")], false)
+        }
+        #expect(!failResult.removedApplication)
+        #expect(!failResult.wasCancelled)
+        #expect(failResult.removedURLs.isEmpty)
+        #expect(failResult.failures.count == 1)
+
+        // User cancelling Finder auth must stop cleanly without error or touching leftovers.
+        let cancelResult = await AppUninstallerService.moveSelectedToTrash(items: items, appURL: appURL) { urls in
+            #expect(urls == [appURL])
+            return ([], [], true)
+        }
+        #expect(!cancelResult.removedApplication)
+        #expect(cancelResult.wasCancelled)
+        #expect(cancelResult.removedURLs.isEmpty)
+        #expect(cancelResult.failures.isEmpty)
+    }
 }

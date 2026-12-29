@@ -340,22 +340,40 @@ final class LauncherGridView: NSView {
         return tile
     }
 
-    private func preview(_ apps: [LauncherApplication]) -> NSImage {
-        let size = NSSize(width: 46, height: 46)
-        let icons = apps.prefix(4).map { image($0, size: 19) }
-        let emptyIcon = apps.isEmpty ? emptyFolderIcon(size: 32) : nil
+    private func preview(_ apps: [LauncherApplication], side: CGFloat = 46) -> NSImage {
+        let size = NSSize(width: side, height: side)
+        let inset = max(3, (side * 0.065).rounded())
+        let gap = max(2, (side * 0.045).rounded())
+        let tile = ((side - inset * 2 - gap) / 2).rounded(.down)
+        let icons = apps.prefix(4).map { image($0, size: tile) }
+        let emptySide = (side * 0.70).rounded()
+        let emptyIcon = apps.isEmpty ? emptyFolderIcon(size: emptySide) : nil
         return NSImage(size: size, flipped: false) { rect in
-            NSColor.labelColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill()
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: max(9, side * 0.2), yRadius: max(9, side * 0.2)).fill()
             for (i, icon) in icons.enumerated() {
-                let tileRect = NSRect(x: 3 + CGFloat(i % 2) * 21, y: 24 - CGFloat(i / 2) * 21, width: 19, height: 19)
-                icon.draw(in: tileRect)
+                let col = CGFloat(i % 2)
+                let row = CGFloat(i / 2)
+                let x = inset + col * (tile + gap)
+                let y = side - inset - tile - row * (tile + gap)
+                icon.draw(in: NSRect(x: x, y: y, width: tile, height: tile))
             }
             if let emptyIcon {
-                emptyIcon.draw(in: NSRect(x: 7, y: 7, width: 32, height: 32))
+                let origin = (side - emptySide) / 2
+                emptyIcon.draw(in: NSRect(x: origin, y: origin, width: emptySide, height: emptySide))
             }
             return true
         }
+    }
+
+    func dragGhostImage(for id: UUID) -> NSImage {
+        if case .folder(let folder)? = items.first(where: { $0.id == id }) {
+            return preview(folder.apps, side: 56)
+        }
+        if let app = items.flatMap(\.applications).first(where: { $0.id == id }) {
+            return image(app, size: 52)
+        }
+        return emptyFolderIcon(size: 52)
     }
 
     private func emptyFolderIcon(size: CGFloat) -> NSImage {
@@ -430,11 +448,15 @@ final class LauncherGridView: NSView {
             guard hypot(point.x - dragStart.x, point.y - dragStart.y) > 6 else { return }
             draggedID = id
             onDragging?(true)
-            let icon = items.flatMap(\.applications).first { $0.id == id }.map { image($0) }
-                ?? NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-            let ghost = NSImageView(frame: NSRect(x: point.x - 23, y: point.y - 23, width: 46, height: 46))
-            ghost.image = icon
-            ghost.alphaValue = 0.72
+            let ghostSide: CGFloat = 56
+            let ghost = NSImageView(frame: NSRect(
+                x: point.x - ghostSide / 2,
+                y: point.y - ghostSide / 2,
+                width: ghostSide,
+                height: ghostSide))
+            ghost.image = dragGhostImage(for: id)
+            ghost.imageScaling = .scaleProportionallyUpOrDown
+            ghost.alphaValue = 0.85
             addSubview(ghost)
             self.ghost = ghost
             let indicator = NSView()
@@ -443,7 +465,9 @@ final class LauncherGridView: NSView {
             self.indicator = indicator
         }
         lastDragPoint = point
-        ghost?.frame.origin = NSPoint(x: point.x - 23, y: point.y - 23)
+        if let ghost {
+            ghost.frame.origin = NSPoint(x: point.x - ghost.frame.width / 2, y: point.y - ghost.frame.height / 2)
+        }
         let rawOutside = folderID != nil && !folderArea.contains(point)
         if rawOutside && !outsideArmed && outsideWork == nil {
             let work = DispatchWorkItem { [weak self] in

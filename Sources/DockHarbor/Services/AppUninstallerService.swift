@@ -115,6 +115,7 @@ struct UninstallResult: Sendable {
     let removedApplication: Bool
     let removedURLs: [URL]
     let failures: [(url: URL, reason: String)]
+    var wasCancelled: Bool = false
 }
 
 /// Pure, testable leftover scanner and Trash-based uninstaller for macOS applications.
@@ -334,24 +335,143 @@ enum AppUninstallerService {
         }
     }
 
-    /// Moves all selected items to the Trash (preserving Finder "Put Back").
+    /// Moves selected items to the Trash (preserving Finder "Put Back"), with automatic fallback to
+    /// `NSWorkspace.recycle` and Finder AppleEvent deletion for `root:wheel` / Mac App Store apps.
+    ///
+    /// When the `.app` bundle itself is selected, it is trashed **first**; if moving the app fails
+    /// or the user cancels Finder's authentication prompt, `~/Library` leftovers are left intact so
+    /// an installed app never loses its data mid-cancel.
+    typealias TrashBatchHandler = @Sendable ([URL]) async -> (
+        removed: [URL], failures: [(url: URL, reason: String)], cancelled: Bool
+    )
+
     static func moveSelectedToTrash(
         items: [UninstallItem],
-        appURL: URL
-    ) -> UninstallResult {
+        appURL: URL,
+        trashBatch: TrashBatchHandler = AppUninstallerService.trashBatchWithFallback
+    ) async -> UninstallResult {
         let selected = items.filter(\.isSelected)
         let targetAppPath = appURL.standardizedFileURL.path
-        // Remove leftovers first or together; Trash.moveToTrash handles each URL independently
-        // so one permission failure never aborts cleaning the rest.
-        let failures = Trash.moveToTrash(selected.map(\.url))
-        let failedSet = Set(failures.map { $0.0.standardizedFileURL.path })
-        let removed = selected.map(\.url).filter { !failedSet.contains($0.standardizedFileURL.path) }
-        let removedApp = removed.contains { $0.standardizedFileURL.path == targetAppPath }
-        let mappedFailures = failures.map { (url: $0.0, reason: $0.1.localizedDescription) }
+        let appItems = selected.filter { $0.url.standardizedFileURL.path == targetAppPath }
+        let leftoverItems = selected.filter { $0.url.standardizedFileURL.path != targetAppPath }
+
+        var allRemoved: [URL] = []
+        var allFailures: [(url: URL, reason: String)] = []
+
+        if !appItems.isEmpty {
+            let outcome = await trashBatch(appItems.map(\.url))
+            allRemoved.append(contentsOf: outcome.removed)
+            if outcome.cancelled {
+                return UninstallResult(
+                    removedApplication: false,
+                    removedURLs: allRemoved,
+                    failures: [],
+                    wasCancelled: true)
+            }
+            if !outcome.failures.isEmpty {
+                allFailures.append(contentsOf: outcome.failures)
+                return UninstallResult(
+                    removedApplication: false,
+                    removedURLs: allRemoved,
+                    failures: allFailures,
+                    wasCancelled: false)
+            }
+        }
+
+        if !leftoverItems.isEmpty {
+            let outcome = await trashBatch(leftoverItems.map(\.url))
+            allRemoved.append(contentsOf: outcome.removed)
+            if outcome.cancelled {
+                return UninstallResult(
+                    removedApplication: allRemoved.contains { $0.standardizedFileURL.path == targetAppPath },
+                    removedURLs: allRemoved,
+                    failures: allFailures,
+                    wasCancelled: true)
+            }
+            allFailures.append(contentsOf: outcome.failures)
+        }
+
+        let removedApp = allRemoved.contains { $0.standardizedFileURL.path == targetAppPath }
         return UninstallResult(
             removedApplication: removedApp,
-            removedURLs: removed,
-            failures: mappedFailures)
+            removedURLs: allRemoved,
+            failures: allFailures,
+            wasCancelled: false)
+    }
+
+    /// 3-tier Trash pipeline:
+    /// 1. `FileManager.trashItem` (fast, silent, handles all user-owned files & regular apps)
+    /// 2. `NSWorkspace.shared.recycle` (Finder XPC service, no Automation prompt)
+    /// 3. Finder AppleEvent `core/delo` (shows native macOS Touch ID / Admin dialog for App Store
+    ///    and `root:wheel` bundles in `/Applications`)
+    private static func trashBatchWithFallback(
+        _ urls: [URL]
+    ) async -> (removed: [URL], failures: [(url: URL, reason: String)], cancelled: Bool) {
+        let directFailures = await Task.detached(priority: .userInitiated) {
+            Trash.moveToTrash(urls)
+        }.value
+
+        let directFailedPaths = Set(directFailures.map { $0.0.standardizedFileURL.path })
+        var removed = urls.filter { !directFailedPaths.contains($0.standardizedFileURL.path) }
+        guard !directFailures.isEmpty else {
+            return (removed, [], false)
+        }
+
+        var remaining = directFailures.map(\.0)
+        var lastReasons = Dictionary(
+            uniqueKeysWithValues: directFailures.map { ($0.0.standardizedFileURL.path, $0.1.localizedDescription) })
+
+        let recycleTargets = remaining
+        // Tier 2: NSWorkspace.recycle via Finder XPC.
+        let recycleError: Error? = await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                NSWorkspace.shared.recycle(recycleTargets) { _, error in
+                    continuation.resume(returning: error)
+                }
+            }
+        }
+        var stillRemaining: [URL] = []
+        for url in remaining {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                removed.append(url)
+            } else {
+                stillRemaining.append(url)
+                if let recycleError {
+                    lastReasons[url.standardizedFileURL.path] = recycleError.localizedDescription
+                }
+            }
+        }
+        guard !stillRemaining.isEmpty else {
+            return (removed, [], false)
+        }
+
+        // Tier 3: Finder AppleEvent `delete`, which prompts Touch ID / Admin auth when required.
+        remaining = stillRemaining
+        _ = await MainActor.run {
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+                .first?.activate()
+        }
+        do {
+            try await Trash.deleteViaFinder(remaining)
+        } catch TrashError.userCancelled {
+            return (removed, [], true)
+        } catch {
+            let reason = error.localizedDescription
+            for url in remaining {
+                lastReasons[url.standardizedFileURL.path] = reason
+            }
+        }
+
+        var finalFailures: [(url: URL, reason: String)] = []
+        for url in remaining {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                removed.append(url)
+            } else {
+                let reason = lastReasons[url.standardizedFileURL.path] ?? "Could not move to Trash."
+                finalFailures.append((url: url, reason: reason))
+            }
+        }
+        return (removed, finalFailures, false)
     }
 
     // MARK: - Matching helpers

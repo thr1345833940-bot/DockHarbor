@@ -259,3 +259,16 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     #expect(!LauncherGridView.shouldDropOutsideFolder(folderOpen: true, pointInsideFolder: true, outsideArmed: true))
     #expect(!LauncherGridView.shouldDropOutsideFolder(folderOpen: false, pointInsideFolder: false, outsideArmed: true))
 }
+
+@MainActor
+@Test func folderDragGhostUsesFullSizePreviewInsteadOfTinySymbol() {
+    let entries = ["A", "B"].map { launcherEntry($0, bundleID: "test.\($0)") }
+    let apps = entries.map(LauncherApplication.init)
+    let folder = LauncherFolder(title: "Group", style: .large2x2, apps: apps)
+    let grid = LauncherGridView(frame: .zero)
+    grid.configure(items: [.folder(folder)], catalog: entries, folderID: nil, width: 520, height: 320)
+
+    let ghost = grid.dragGhostImage(for: folder.id)
+    #expect(ghost.size.width >= 52)
+    #expect(ghost.size.height >= 52)
+}
