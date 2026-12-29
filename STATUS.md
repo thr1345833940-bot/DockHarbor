@@ -1,36 +1,29 @@
-# DockHarbor status
+# DockHarbor 开发接续
 
-Independent derivative of Eskele (base 30da2c4); see NOTICE.md. The original local project remains separate. The new repository has no remote configured. Initial preview v0.1.0 is prepared for review before GitHub publication.
+## 当前基线
 
-## Changes
+- 独立维护的 macOS 应用，SwiftPM，最低 macOS 15。源自 MIT 许可的 Eskele（基线 30da2c4），归属与第三方许可见 NOTICE.md、LICENSE、ThirdParty/。原 Eskele 项目独立保留。
+- 当前开发分支 main。最近功能基线为 4cba487，包含桌面自动收集和文件夹改进。接手时先运行 `git status --short`、`git branch --show-current`、`git log -5 --oneline`，检查正在运行的应用和其他任务。
+- 尚未配置远端或公开发布。用户要求先审核，未经明确授权不要创建公开仓库、推送或发布。六语言项目站点在 docs/，应用语言为英语、简体中文、繁体中文、日语、韩语、西语。
 
-- Separate application name, Swift package, bundle identifier, storage directory, URL scheme, artwork and local signing identity. Existing DockHarbor data starts fresh; no copy of the original app's preferences or Dock backup.
-- Retains native-style bar, labelled window controls, hidden apps, occasional-use folder, custom launcher desktop and the Dock/Trash recovery fixes from the local predecessor.
-- Six app locales (en, zh-Hans, zh-Hant, ja, ko, es) with 472 strings, five plural keys and four macOS InfoPlist keys each. Japanese, Korean and Spanish strings were individually drafted/reviewed; Traditional Chinese was converted from Simplified Chinese and still needs native review.
-- Static six-language GitHub Pages site in docs/, with locale navigation, feature descriptions, build and permission guidance, a labelled interface schematic and credit links.
-- MIT and third-party attribution are included in source and distribution. Update signing and feed are disabled until independent credentials are configured. The historic upstream architecture is labelled as reference.
+## 当前功能与取舍
 
-## Validation
+- Dock 的固定入口与带标题的运行窗口分区，支持隐藏运行应用、原有中频文件夹、全屏悬停显示和多屏策略。
+- 启动面板的「桌面」自动加入所有已安装应用，用户可拖动排序、合并为 1×1 / 2×2 / 3×2 文件夹。动态列数布局，排序与文件夹保存在独立布局 JSON。新发现的应用追加到末尾，已有布局保留。
+- 「所有应用」提供分类列表与搜索。桌面文件夹右键可改名、调整尺寸、删除文件夹；删除只把应用移回桌面，不卸载应用。空文件夹使用系统文件夹图标。
+- 应用扫描、图标和布局分别见 Sources/DockHarbor/Services/、Model/LauncherLayout.swift；面板和网格见 UI/LauncherPanelController.swift、UI/LauncherGridView.swift。中频文件夹与桌面文件夹并存。
+- 本地固定签名由 Scripts/sign-local.sh 和 Scripts/build-app.sh 复用，Bundle ID 保持稳定。不要重新生成签名身份或复制私钥入库。正式发行签名、公证、更新密钥需独立配置。
 
-- Full `make test` passed: 674 app, 26 DockPrefsKit and 13 TrashKit tests (713 total). All six localization files lint and match keys and format placeholders; plural and InfoPlist key sets match.
-- Release app bundle built with Xcode using a dedicated persistent local identity. All six locales and the original license, NOTICE, OpenLaunchpad and Sparkle notices are packaged. Strict code signature verification passed; a local preview ZIP was prepared outside Git. The bundle does not contain the upstream update feed or key.
-- Static site: checked internal links and page anchors in all six locales, checked all six locales at 390px and 1440px in a local headless browser with no horizontal overflow; visually reviewed the Simplified Chinese desktop and Japanese mobile layouts. The diagram is illustrative.
-- Interactive macOS language/layout acceptance, permissions and window controls on the newly identified app remain to be tested; public notarized DMG has not been built.
+## 验证与安装
 
-## Next
+- 最近完整 `make test` 通过 718 项（679 应用、26 DockPrefsKit、13 TrashKit），覆盖布局保留与去重等逻辑。六语言资源一致性检查通过。
+- Release 使用 Xcode 构建，严格签名验证通过。已覆盖本机 `~/Applications/DockHarbor.app` 并启动，复用固定签名。旧版保留在本机临时安装备份中。
+- 尚待用户实际确认辅助功能权限是否保留、桌面是否完整显示、拖拽与删除文件夹、面板滚动及首行是否裁切。多屏、全屏和隐藏系统 Dock 的交互验收仍需现场验证。自动测试不能替代这些检查。
+- 历史站点检查覆盖六语言、窄屏和宽屏的链接与布局。繁体中文仍欢迎母语审校。公开签名、公证 DMG 和自动更新尚未配置。
 
-Review the local app and docs site (run `make docs` from the project root). After explicit publication approval, create the public independent DockHarbor GitHub repository, push main, and enable Pages from main /docs. Use separate distribution credentials for any notarized release. No remote publication has been performed.
+## 接下来
 
-## Review fixes
-
-- Fixed clock menu dispatch, stale badge/progress completions with per-request tokens, and medium-app path matching and broken-link replacement. Real files and live links are preserved.
-- Localized power cancellation and copyright notices, added JSON filtering and deferred desktop import confirmation. Corrected the packaging comment.
-- Full make test passed with 717 tests (678 app, 26 DockPrefsKit, 13 TrashKit). Release built, strict signature verified and installed at the standard local Applications path. Eskele was quit normally before launching DockHarbor. Accessibility and interactive acceptance await the user's permission grant.
-
-
-## Desktop and folder refinements
-
-- The Desktop now includes every installed application automatically. Existing folders and ordering are preserved, and newly discovered apps are appended. All Apps remains the secondary categorized and searchable view.
-- Empty folders use the macOS folder icon. Folder tiles no longer show an Open Folder tile when there is no overflow. The folder context menu now explicitly offers Delete Folder, which returns its apps to the desktop without uninstalling them.
-- Reset the scroll position when switching between desktop and list views. Added a layout preservation and duplicate prevention test.
-- Full make test passed with 718 tests. The release bundle passed strict signature verification and was installed at the existing local application path using the persistent signing identity. Interactive appearance and permission retention still need user verification.
+1. 从项目根目录执行 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 复核当前工作树。
+2. 根据用户现场反馈检查桌面布局、文件夹右键与权限。需要本地试装时执行 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer Scripts/build-app.sh release`，退出旧版后覆盖同一安装路径，核对签名和实际权限。不要无故重置系统授权。
+3. 预览网站可执行 `make docs`。公开发布需用户明确批准后再处理远端与 Pages。
+4. 每次提交同步更新本文件，并按 AGENTS.md 运行暂存区 handoff check 和 scan。私人路径、签名凭证与原始日志留在仓库外。
