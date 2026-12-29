@@ -3,7 +3,7 @@
 ## 当前基线
 
 - 独立维护的 macOS 应用，SwiftPM，最低 macOS 15。源自 MIT 许可的 Eskele（基线 30da2c4），归属与第三方许可见 NOTICE.md、LICENSE、ThirdParty/。原 Eskele 项目独立保留。
-- 当前开发分支 main。已完成 P1–P3 审核修复、分屏幕独立设置（物理屏与 Splits 虚拟屏）、跨屏窗口避让、点击与拖拽响应优化、`README.md` 与 `docs/` 六语言主页说明重构，以及本轮主线程解耦与渲染/启动面板专项性能优化；远端仓库为 `thr1345833940-bot/DockHarbor`（含 `docs/` GitHub Pages）。
+- 当前开发分支 main。已完成 P1–P3 审核修复、分屏幕独立设置（物理屏与 Splits 虚拟屏）、跨屏窗口避让、点击与拖拽响应优化、`README.md` 与 `docs/` 六语言主页说明重构、主线程解耦与渲染/启动面板专项性能优化，以及内置应用卸载与残留清理模块；远端仓库为 `thr1345833940-bot/DockHarbor`（含 `docs/` GitHub Pages）。
 - 六语言项目站点在 docs/，应用语言为英语、简体中文、繁体中文、日语、韩语、西语。
 
 ## 当前功能与取舍
@@ -20,17 +20,20 @@
   - `AppCatalogService` 仅在扫描结果真正变化时回调 `onChange` 并后台预热图标与拼音搜索索引（消除首开 48pt 图标解码与首次拼音搜索 ICU 冷启动卡顿）；打开面板不再强制 `maxAge: 0` 全盘重扫，且桌面态跳过 `All Apps` 分组计算。
   - `LauncherGridView` 按 UUID 签名复用桌面应用/文件夹视图，调整面板尺寸仅更新 frame（持久化推迟至 `windowDidEndLiveResize` / 关闭时），开关文件夹重挂复用原视图并在当前可见滚动位置弹出、返回桌面精确恢复原滚动位置。
   - 修复拖出文件夹时 `outsideArmed`（280ms）仅影响视觉而松手未校验的交互不一致问题。
+- 内置应用卸载与残留清理（`Services/AppUninstallerService.swift`、`UI/UninstallSheetController.swift`、`Services/AppCatalog.swift`、`UI/LauncherPanelController.swift`、`App/AppDelegate.swift`）：
+  - 参考专业清理工具（AppCleaner / Pearcleaner）安全规范自研扫描与卸载流程：读取目标 `.app` 的 Bundle ID 与内置 `PlugIns` / `LoginItems` / `XPCServices` / `Helpers` 子标识，扫描 `~/Library` 下 13 类关联位置（应用支持、偏好设置含 `ByHost`、缓存、容器、共享容器、已保存状态、WebKit、HTTP 存储、日志、Cookies、启动代理、应用脚本、崩溃报告）。
+  - 安全保护：通用词与过短名称不做裸名匹配；非 Apple 应用排除 `com.apple.*`；排除 DockHarbor 自身；符号链接防越界；`Group Containers` 默认**取消勾选**防误删共享数据；全部删除仅通过 `Trash.moveToTrash` 移入废纸篓（保留“放回原处”）。
+  - 原生 AppKit 预览弹窗支持异步扫描与体积统计、全选/取消全选、双击或按钮在 Finder 中定位、运行中应用提示并支持「退出并移到废纸篓」；同时接入启动面板右键菜单（`卸载…`，保留第三方清理工具联动）与主栏 `.app` 的 `选项 -> 卸载…`。卸载 `.app` 本体后立即调用 `AppCatalogService.forget(url:)` 并同步移除桌面图标，跳过 15 秒更新宽限期。
 - 本地固定签名由 Scripts/sign-local.sh 和 Scripts/build-app.sh 复用，Bundle ID 保持稳定；Scripts/sign-app.sh 已修复 macOS 默认 Bash 3.2 下空数组展开报错问题。不要重新生成签名身份或复制私钥入库。正式发行签名、公证、更新密钥需独立配置。
 
 ## 验证与安装
 
-- 本轮完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 通过 **743 项**（704 应用、26 DockPrefsKit、13 TrashKit），新增覆盖：`WindowClearance` 几何侵入/PID 预筛、`BarContentView` 焦点变更局部重绘与免重排、`LauncherGridView` 跨缩放/开关文件夹视图复用与 `outsideArmed` 拖出确认、`DockModel.press` 失败免双调 `raiseWindow`、拼音索引预热匹配。
-- `plutil -lint` 检查 `Resources/Info.plist` 及六语言 `.strings`/`.stringsdict` 全部 OK。
-- 本轮已使用 Xcode 执行 `Scripts/build-app.sh release` 完成 Release 打包并通过固定签名 `codesign --verify --deep --strict` 校验（产出位于 `.build/out/Products/Release/DockHarbor.app`，尚未覆盖安装到本机 `~/Applications/DockHarbor.app`）。
-- 尚待用户确认是否覆盖安装到 `~/Applications/DockHarbor.app` 并进行现场实测（Splits 三分屏重绘功耗、第三方应用卡顿隔离、窗口点击响应、启动面板首开与拖拽体验）。
+- 本轮 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 跑完 **746 项**（707 应用 + 26 DockPrefsKit + 13 TrashKit）：新增 `AppUninstallerTests`（3 项）、全部六语言 `LocalizationTests` 与 `plutil -lint` 均通过；并发下超时的 3 项既有异步集成测试（`aCommandSourceBecomesAReportOnTheRightKey`、`aFileAppearingIsNoticedWithoutARestart`、`aPublishedFileProgressLandsOnItsFolder`）随后定向复跑 12/12 全部通过。
+- 本轮已通过 `Scripts/build-app.sh release` 完成 Release 打包与固定签名严格校验（产出在 `.build/out/Products/Release/DockHarbor.app`，待用户确认是否覆盖运行中的 `~/Applications/DockHarbor.app`）。
+- 尚待用户确认覆盖安装后现场实测内置卸载弹窗、残留扫描准确度、Splits 三分屏重绘功耗与启动面板体验。
 
 ## 接下来
 
-1. 如用户确认体验新版本，将 `.build/out/Products/Release/DockHarbor.app` 覆盖安装至 `~/Applications/DockHarbor.app` 并通过 LaunchServices 重启后复核辅助功能权限与实机表现。
+1. 如用户确认体验新版，将 `.build/out/Products/Release/DockHarbor.app` 覆盖安装至 `~/Applications/DockHarbor.app` 并通过 LaunchServices 重启，复核签名与辅助功能权限连续性。
 2. 如需推送至远端仓库，按用户明确指令再执行 `git push`。
 3. 每次提交前继续同步更新本文件，并执行暂存区 `dev handoff check` 与 `dev scan`。

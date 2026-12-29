@@ -1677,7 +1677,7 @@
 
 "Move to Folder" = "移入文件夹";
 
-"Move to Trash…" = "移到废纸篓…";
+"Uninstall…" = "卸载…";
 
 "New Folder" = "新建文件夹";
 
@@ -1714,3 +1714,30 @@
 "Keep windows clear of the bar" = "防止应用窗口侵入显示栏";
 "Automatically keeps standard windows from overlapping visible bars across every physical and virtual display." = "在所有物理显示器和虚拟分屏上自动调整标准窗口，避免其侵入可见的显示栏下方。";
 "Keeping windows clear of the bar needs Accessibility." = "防止窗口侵入显示栏需要辅助功能权限。";
+"Application" = "应用程序";
+"Application Support" = "应用支持";
+"Preferences" = "偏好设置";
+"Caches" = "缓存";
+"Containers" = "容器";
+"Shared Containers" = "共享容器";
+"Saved State" = "已保存状态";
+"WebKit Data" = "WebKit 数据";
+"HTTP Storages" = "HTTP 存储";
+"Logs" = "日志";
+"Cookies" = "Cookies";
+"Launch Agents" = "启动代理";
+"Application Scripts" = "应用脚本";
+"Crash Reports" = "崩溃报告";
+"Uninstall" = "卸载";
+"Scanning related files…" = "正在扫描关联文件…";
+"No extra leftover files found." = "未发现其他残留文件。";
+"Quit & Move to Trash" = "退出并移到废纸篓";
+"Move to Trash" = "移到废纸篓";
+"Selected: %lld · %@" = "已选：%lld 项 · %@";
+"Moving selected items to Trash…" = "正在将所选项目移到废纸篓…";
+"This application is currently running. It will be quit before uninstalling." = "此应用正在运行，卸载前将先退出它。";
+"Item" = "项目";
+"Category" = "类别";
+"Items will be moved to the Trash so you can restore them later." = "所选项目将移到废纸篓，之后仍可恢复。";
+"Select All" = "全选";
+"Deselect All" = "取消全选";

@@ -195,6 +195,17 @@ final class LauncherPanelController: NSObject {
         return returnApp
     }
 
+    func removeUninstalledApp(at url: URL) {
+        let targetPath = url.standardizedFileURL.path
+        let matches = layoutStore.layout.applications.filter { $0.path == targetPath }
+        guard !matches.isEmpty else { return }
+        editLayout { layout in
+            for match in matches {
+                layout.removeApp(match.id)
+            }
+        }
+    }
+
     // MARK: - Content
 
     /// System rows are appended to All Apps rather than given a list of their own, so one search
@@ -1087,9 +1098,11 @@ private extension LauncherPanelController {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let trash = command(String(localized: "Move to Trash…")) { [weak self] in self?.confirmTrash(entry) }
-        trash.isEnabled = LauncherUninstall.canTrash(url)
-        menu.addItem(trash)
+        let uninstall = command(String(localized: "Uninstall…", comment: "Menu item: open the built-in app uninstaller")) { [weak self] in
+            self?.presentUninstall(entry, desktopApp: app)
+        }
+        uninstall.isEnabled = LauncherUninstall.canTrash(url)
+        menu.addItem(uninstall)
         for cleaner in LauncherUninstall.availableCleaners() {
             let item = command(String(localized: "Open in Uninstaller") + " · " + cleaner.name) { [weak self] in
                 guard LauncherUninstall.canTrash(url) else { return }
@@ -1115,23 +1128,36 @@ private extension LauncherPanelController {
         }
     }
 
-    func confirmTrash(_ entry: CatalogEntry) {
-        guard let url = entry.url, LauncherUninstall.canTrash(url) else { return }
-        guard runningApps(at: url).isEmpty else {
-            showMessage(String(localized: "Quit the application before uninstalling"), detail: entry.name)
-            return
-        }
-        confirm(String(localized: "Move to Trash…"), detail: entry.name + "\n" + url.path) { [weak self] in
-            guard let self, self.runningApps(at: url).isEmpty, LauncherUninstall.canTrash(url),
-                  Bundle(url: url)?.bundleIdentifier == entry.bundleID || entry.bundleID == nil else { return }
-            Task {
-                let error = await Task.detached(priority: .utility) {
-                    Trash.moveToTrash([url]).first?.1.localizedDescription
-                }.value
-                if let error { self.showMessage(String(localized: "Could not move application to Trash"), detail: error) }
-                else { self.catalog.invalidate() }
-            }
-        }
+    func presentUninstall(_ entry: CatalogEntry, desktopApp: LauncherApplication?) {
+        guard let url = entry.url, LauncherUninstall.canTrash(url), panel.isVisible else { return }
+        modalDepth += 1
+        let sheet = UninstallSheetController(
+            appURL: url,
+            appName: entry.name,
+            onComplete: { [weak self] result in
+                guard let self else { return }
+                if result.removedApplication {
+                    if let app = desktopApp {
+                        self.editLayout { $0.removeApp(app.id) }
+                    } else {
+                        let targetPath = url.standardizedFileURL.path
+                        self.editLayout { layout in
+                            for match in layout.applications where match.path == targetPath {
+                                layout.removeApp(match.id)
+                            }
+                        }
+                    }
+                    self.catalog.forget(url: url)
+                }
+                if !result.failures.isEmpty {
+                    let detail = result.failures.map { "\($0.url.lastPathComponent): \($0.reason)" }.joined(separator: "\n")
+                    self.showMessage(String(localized: "Could not move application to Trash"), detail: detail)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.endModal()
+            })
+        sheet.present(on: panel)
     }
 
     func showApplicationInfo(_ entry: CatalogEntry) {

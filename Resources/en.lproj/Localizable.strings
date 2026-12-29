@@ -1677,7 +1677,7 @@
 
 "Move to Folder" = "Move to Folder";
 
-"Move to Trash…" = "Move to Trash…";
+"Uninstall…" = "Uninstall…";
 
 "New Folder" = "New Folder";
 
@@ -1714,3 +1714,30 @@
 "Keep windows clear of the bar" = "Keep windows clear of the bar";
 "Automatically keeps standard windows from overlapping visible bars across every physical and virtual display." = "Automatically keeps standard windows from overlapping visible bars across every physical and virtual display.";
 "Keeping windows clear of the bar needs Accessibility." = "Keeping windows clear of the bar needs Accessibility.";
+"Application" = "Application";
+"Application Support" = "Application Support";
+"Preferences" = "Preferences";
+"Caches" = "Caches";
+"Containers" = "Containers";
+"Shared Containers" = "Shared Containers";
+"Saved State" = "Saved State";
+"WebKit Data" = "WebKit Data";
+"HTTP Storages" = "HTTP Storages";
+"Logs" = "Logs";
+"Cookies" = "Cookies";
+"Launch Agents" = "Launch Agents";
+"Application Scripts" = "Application Scripts";
+"Crash Reports" = "Crash Reports";
+"Uninstall" = "Uninstall";
+"Scanning related files…" = "Scanning related files…";
+"No extra leftover files found." = "No extra leftover files found.";
+"Quit & Move to Trash" = "Quit & Move to Trash";
+"Move to Trash" = "Move to Trash";
+"Selected: %lld · %@" = "Selected: %lld · %@";
+"Moving selected items to Trash…" = "Moving selected items to Trash…";
+"This application is currently running. It will be quit before uninstalling." = "This application is currently running. It will be quit before uninstalling.";
+"Item" = "Item";
+"Category" = "Category";
+"Items will be moved to the Trash so you can restore them later." = "Items will be moved to the Trash so you can restore them later.";
+"Select All" = "Select All";
+"Deselect All" = "Deselect All";

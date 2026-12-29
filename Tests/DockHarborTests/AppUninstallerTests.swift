@@ -1,0 +1,127 @@
+import Foundation
+import Testing
+@testable import DockHarbor
+
+@Suite struct AppUninstallerTests {
+    private func makeSandbox() throws -> (root: URL, home: URL, appURL: URL, cleanup: () -> Void) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dockharbor-uninstall-\(UUID().uuidString)", isDirectory: true)
+        let home = root.appendingPathComponent("Home", isDirectory: true)
+        let apps = root.appendingPathComponent("Applications", isDirectory: true)
+        let appURL = apps.appendingPathComponent("MyCoolApp.app", isDirectory: true)
+        let fm = FileManager.default
+
+        try fm.createDirectory(at: appURL.appendingPathComponent("Contents/PlugIns/MyWidget.appex/Contents"), withIntermediateDirectories: true)
+        try writePlist(["CFBundleIdentifier": "com.example.mycoolapp", "CFBundleShortVersionString": "2.1.0"],
+                       to: appURL.appendingPathComponent("Contents/Info.plist"))
+        try writePlist(["CFBundleIdentifier": "com.example.mycoolapp.widget"],
+                       to: appURL.appendingPathComponent("Contents/PlugIns/MyWidget.appex/Contents/Info.plist"))
+        try Data(repeating: 0xAA, count: 4096).write(to: appURL.appendingPathComponent("Contents/payload.bin"))
+
+        for dir in [
+            "Library/Application Support",
+            "Library/Caches",
+            "Library/Containers",
+            "Library/Group Containers",
+            "Library/Preferences/ByHost",
+            "Library/Saved Application State",
+            "Library/WebKit",
+            "Library/HTTPStorages",
+            "Library/Logs/DiagnosticReports",
+            "Library/Cookies",
+            "Library/LaunchAgents",
+            "Library/Application Scripts",
+        ] {
+            try fm.createDirectory(at: home.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+
+        return (root, home, appURL, { try? fm.removeItem(at: root) })
+    }
+
+    private func writePlist(_ dict: [String: Any], to url: URL) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+        try data.write(to: url)
+    }
+
+    @Test func inspectExtractsBundleIDVersionAndEmbeddedPluginIDs() throws {
+        let (_, _, appURL, cleanup) = try makeSandbox()
+        defer { cleanup() }
+
+        let target = AppUninstallerService.inspect(appURL: appURL)
+        #expect(target.appName == "MyCoolApp")
+        #expect(target.bundleID == "com.example.mycoolapp")
+        #expect(target.version == "2.1.0")
+        #expect(target.subBundleIDs == ["com.example.mycoolapp.widget"])
+        #expect(target.allBundleIDs.contains("com.example.mycoolapp"))
+        #expect(target.allBundleIDs.contains("com.example.mycoolapp.widget"))
+    }
+
+    @Test func scanFindsAssociatedLeftoversAndProtectsSharedAndUnrelatedItems() throws {
+        let (_, home, appURL, cleanup) = try makeSandbox()
+        defer { cleanup() }
+        let fm = FileManager.default
+        let lib = home.appendingPathComponent("Library")
+
+        // Expected matches
+        let appSupport = lib.appendingPathComponent("Application Support/MyCoolApp")
+        let cache = lib.appendingPathComponent("Caches/com.example.mycoolapp")
+        let pref = lib.appendingPathComponent("Preferences/com.example.mycoolapp.plist")
+        let byHost = lib.appendingPathComponent("Preferences/ByHost/com.example.mycoolapp.12345.plist")
+        let widgetContainer = lib.appendingPathComponent("Containers/com.example.mycoolapp.widget")
+        let savedState = lib.appendingPathComponent("Saved Application State/com.example.mycoolapp.savedState")
+        let launchAgent = lib.appendingPathComponent("LaunchAgents/com.example.mycoolapp.helper.plist")
+        let crash = lib.appendingPathComponent("Logs/DiagnosticReports/MyCoolApp_2026-12-29.ips")
+        let groupContainer = lib.appendingPathComponent("Group Containers/ABCDE12345.com.example.mycoolapp")
+
+        // Unrelated / protected traps that MUST NOT match
+        let unrelated = lib.appendingPathComponent("Application Support/MyCoolAppExtra")
+        let applePref = lib.appendingPathComponent("Preferences/com.apple.mycoolapp.plist")
+        let otherCrash = lib.appendingPathComponent("Logs/DiagnosticReports/OtherApp_2026-12-29.ips")
+
+        for dir in [appSupport, cache, widgetContainer, savedState, groupContainer, unrelated] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(repeating: 0x01, count: 1024).write(to: dir.appendingPathComponent("data.bin"))
+        }
+        for file in [pref, byHost, launchAgent, crash, applePref, otherCrash] {
+            try Data(repeating: 0x02, count: 128).write(to: file)
+        }
+
+        let target = AppUninstallerService.inspect(appURL: appURL)
+        let found = AppUninstallerService.scan(target: target, homeDirectory: home, includeApplication: true)
+        let names = Set(found.map(\.displayName))
+
+        #expect(names.contains("MyCoolApp.app"))
+        #expect(names.contains("MyCoolApp"))
+        #expect(names.contains("com.example.mycoolapp"))
+        #expect(names.contains("com.example.mycoolapp.plist"))
+        #expect(names.contains("com.example.mycoolapp.12345.plist"))
+        #expect(names.contains("com.example.mycoolapp.widget"))
+        #expect(names.contains("com.example.mycoolapp.savedState"))
+        #expect(names.contains("com.example.mycoolapp.helper.plist"))
+        #expect(names.contains("MyCoolApp_2026-12-29.ips"))
+        #expect(names.contains("ABCDE12345.com.example.mycoolapp"))
+
+        // Safety checks
+        #expect(!names.contains("MyCoolAppExtra"))
+        #expect(!names.contains("com.apple.mycoolapp.plist"))
+        #expect(!names.contains("OtherApp_2026-12-29.ips"))
+
+        // Shared group container MUST default to unchecked.
+        let groupItem = try #require(found.first { $0.kind == .groupContainers })
+        #expect(!groupItem.isSelected)
+
+        // Regular leftovers and app bundle default to checked and report non-zero size.
+        let appItem = try #require(found.first { $0.kind == .application })
+        #expect(appItem.isSelected)
+        #expect(appItem.sizeBytes > 0)
+    }
+
+    @Test func genericNamesDoNotTriggerLooseLeftoverMatching() {
+        #expect(!AppUninstallerService.isSafeNameForMatching("Mail"))
+        #expect(!AppUninstallerService.isSafeNameForMatching("App"))
+        #expect(!AppUninstallerService.isSafeNameForMatching("Notes"))
+        #expect(!AppUninstallerService.isSafeNameForMatching("Go"))
+        #expect(AppUninstallerService.isSafeNameForMatching("Spotify"))
+        #expect(AppUninstallerService.isSafeNameForMatching("微信"))
+    }
+}

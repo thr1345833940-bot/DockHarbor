@@ -199,6 +199,19 @@ final class AppCatalogService {
         else { refreshIfStale(maxAge: 0) }
     }
 
+    /// Drops an explicitly uninstalled application immediately instead of keeping it alive for
+    /// the 15-second in-place update grace period.
+    func forget(url: URL) {
+        let target = url.standardizedFileURL.path
+        missingSince.removeValue(forKey: target)
+        let before = entries.count
+        entries.removeAll { $0.url?.standardizedFileURL.path == target }
+        if entries.count != before {
+            onChange?()
+        }
+        invalidate()
+    }
+
     @discardableResult
     private func applyScan(_ scanned: [CatalogEntry], now: Date = Date()) -> Bool {
         // Preserve the last observed entry during an in-place update. Desktop references live

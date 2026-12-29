@@ -739,6 +739,12 @@ extension AppDelegate: BarContentViewDelegate {
                     forcedBy: forceRelaunch, for: item, to: options)
             }
             options.addItem(.separator())
+            if LauncherUninstall.canTrash(ref.url) {
+                options.addItem(action(
+                    String(localized: "Uninstall…", comment: "Menu item: open the built-in app uninstaller"),
+                    item, #selector(uninstallApp(_:))))
+                options.addItem(.separator())
+            }
             options.addItem(addSeparatorItem(before: item))
             let optionsItem = NSMenuItem(
                 title: String(localized: "Options", comment: "Submenu holding the less-used item actions"),
@@ -1347,6 +1353,34 @@ extension AppDelegate: BarContentViewDelegate {
     @objc private func forceQuitApp(_ sender: NSMenuItem) {
         guard let item = item(from: sender) else { return }
         model.forceQuit(item)
+    }
+
+    @objc private func uninstallApp(_ sender: NSMenuItem) {
+        guard let item = item(from: sender),
+              case .app(let ref) = item.kind,
+              LauncherUninstall.canTrash(ref.url) else { return }
+        let sheet = UninstallSheetController(
+            appURL: ref.url,
+            appName: item.displayName,
+            onComplete: { [weak self] result in
+                guard let self else { return }
+                if result.removedApplication {
+                    self.launcher.removeUninstalledApp(at: ref.url)
+                    self.catalog.forget(url: ref.url)
+                    self.model.rebuild()
+                }
+                if !result.failures.isEmpty {
+                    NSApp.activate()
+                    let alert = NSAlert()
+                    alert.messageText = String(localized: "Could not move application to Trash")
+                    alert.informativeText = result.failures
+                        .map { "\($0.url.lastPathComponent): \($0.reason)" }
+                        .joined(separator: "\n")
+                    alert.addButton(withTitle: String(localized: "OK"))
+                    alert.runModal()
+                }
+            })
+        sheet.present(on: nil)
     }
 
     @objc private func showOnlyApp(_ sender: NSMenuItem) {
