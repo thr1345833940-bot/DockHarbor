@@ -1,0 +1,5 @@
+/* DockHarbor — localized strings. */
+"Add to DockHarbor" = "DockHarborに追加";
+"CFBundleName" = "DockHarbor";
+"NSAppleEventsUsageDescription" = "DockHarborはゴミ箱を空にするためFinderに操作を依頼します。macOSには他の方法がありません。";
+"NSHumanReadableCopyright" = "元のEskeleの著作権 © 2026 Hossain Alhaidari";

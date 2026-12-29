@@ -1,0 +1,1311 @@
+import AppKit
+import TrashKit
+
+/// The launcher popup: a search field, a grouped list of apps, and a way into the Applications
+/// folder. The Start button's menu.
+///
+/// It was an `NSMenu` until it needed a search field (§5.15). A menu runs its own event-tracking
+/// loop and keeps the keyboard for itself, so no view inside one can be the first responder; the
+/// only way to let the user type is to own the window. What that costs is edge-aware placement and
+/// keyboard navigation, both of which are written out below and neither of which is large.
+@MainActor
+final class LauncherPanelController: NSObject {
+    /// Wide enough for a long app name at 14pt without turning into a file browser.
+    private static let width: CGFloat = 740
+    private static let rowHeight: CGFloat = 40
+    private static let headerHeight: CGFloat = 28
+    private static let iconSize: CGFloat = 28
+    private static let searchHeight: CGFloat = 30
+    private static let footerHeight: CGFloat = 34
+    /// The row of power buttons above the footer.
+    private static let powerHeight: CGFloat = 34
+    private static let padding: CGFloat = 8
+    /// Clear of the bar, in the way the system's own menus stand clear of the menu bar.
+    private static let gap: CGFloat = 6
+    private static let screenMargin: CGFloat = 8
+    private static let emptyHeight: CGFloat = 64
+    /// A click on the launcher button that arrives just after the panel lost key is the *same*
+    /// click that dismissed it, and must not reopen what it just closed.
+    private static let reopenGuard: TimeInterval = 0.25
+
+    /// Supplied by the model: "favourites" means the apps pinned to the bar.
+    var favorites: () -> [URL] = { [] }
+    var source: AppsMenuSource = .allApps
+    /// Whether All Apps also lists settings panes, folders and the power actions.
+    var showsSystemItems = true
+    /// The settings button's action. With the menu-bar icon hidden this is the only way in, so it
+    /// lives here rather than behind a right-click.
+    var onShowSettings: (() -> Void)?
+
+    private let catalog: AppCatalogService
+    private let recents: RecentAppsService
+
+    private let panel = LauncherPanel()
+    private let searchField = NSSearchField()
+    private let settingsButton = NSButton()
+    private let scrollView = NSScrollView()
+    private let tableView = LauncherCatalogTable()
+    private let grid = LauncherGridView()
+    private let tabs = NSSegmentedControl(labels: [String(localized: "Launcher Desktop"), String(localized: "All Apps")],
+                                          trackingMode: .selectOne, target: nil, action: nil)
+    private let viewOptions = NSButton()
+    private let statusButton = NSButton()
+    private let folderBackButton = NSButton()
+    private let layoutStore = LauncherLayoutStore()
+    private var desktopSelected = true
+    private var folderID: UUID?
+    private var menuDepth = 0
+    private var modalDepth = 0
+    private var pendingCatalog = false
+    private var isLayingOut = false
+    private var listSource: AppsMenuSource = .allApps
+    private var unfiledOnly = false
+    private var rememberedSize = NSSize(width: 740, height: 550)
+    private var centerPanel = false
+    private let footerButton = NSButton()
+    private let powerBar = NSStackView()
+    private let power = PowerService()
+    /// Collapsed to nothing rather than merely hidden, so the panel loses the height too.
+    private var powerBarHeight: NSLayoutConstraint?
+    private let emptyLabel = NSTextField(labelWithString: "")
+
+    private enum Row {
+        case header(String)
+        case app(CatalogEntry)
+    }
+    private var rows: [Row] = []
+
+    private var anchor = NSRect.zero
+    private var edge = BarEdge.bottom
+    private var anchorScreen: NSScreen?
+    private var onDismiss: (() -> Void)?
+    /// Restored when the launcher closes without launching anything, so a stray Escape does not
+    /// leave the user typing into an agent that owns no windows.
+    private var previousApp: NSRunningApplication?
+    private var lastClose = Date.distantPast
+    private var isTearingDown = false
+
+    var isVisible: Bool { panel.isVisible }
+
+    init(catalog: AppCatalogService, recents: RecentAppsService) {
+        self.catalog = catalog
+        self.recents = recents
+        super.init()
+        buildPanel()
+        if let saved = UserDefaults.standard.string(forKey: "launcherPanelSize") {
+            let size = NSSizeFromString(saved)
+            if size.width >= 320 && size.height >= 280 { rememberedSize = size }
+        }
+        centerPanel = UserDefaults.standard.bool(forKey: "launcherPanelCentered")
+        catalog.configure(extraPaths: layoutStore.layout.extraScanPaths)
+        catalog.onChange = { [weak self] in
+            guard let self else { return }
+            if self.grid.isDragging || self.menuDepth > 0 || self.modalDepth > 0 {
+                self.pendingCatalog = true
+                return
+            }
+            self.reconcileLayout()
+            if self.panel.isVisible { self.reload() }
+        }
+    }
+
+    // MARK: - Presentation
+
+    /// - Parameters:
+    ///   - anchor: the launcher button, in screen coordinates.
+    ///   - handedOver: who to give the keyboard back to when DockHarbor is already in front — because
+    ///     the bar had it, and is passing on the app *it* took it from.
+    /// - Returns: `true` if the panel opened, `false` if this click closed an open one.
+    @discardableResult
+    func toggle(
+        anchor: NSRect,
+        edge: BarEdge,
+        screen: NSScreen?,
+        returningTo handedOver: NSRunningApplication? = nil,
+        onDismiss: @escaping () -> Void
+    ) -> Bool {
+        guard !panel.isVisible, Date().timeIntervalSince(lastClose) > Self.reopenGuard else {
+            close()
+            return false
+        }
+
+        self.anchor = anchor
+        self.edge = edge
+        self.anchorScreen = screen
+        self.onDismiss = onDismiss
+
+        searchField.stringValue = ""
+        desktopSelected = true
+        folderID = nil
+        listSource = source
+        unfiledOnly = false
+        tabs.selectedSegment = 0
+        searchField.placeholderString = String(localized: "Search \(AppsMenuSource.allApps.title)")
+        // Next time this opens, the list should be current.
+        catalog.refreshIfStale(maxAge: 0)
+        reload()
+
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front == .current ? handedOver : front
+        // An agent is never the active app, and an inactive app's window does not receive typing —
+        // so a launcher with a search field has to activate, exactly as Spotlight does.
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(searchField)
+        return true
+    }
+
+    func close(didLaunch: Bool = false) {
+        guard panel.isVisible else { return }
+        isTearingDown = true
+        grid.cancelDrag()
+        panel.orderOut(nil)
+        isTearingDown = false
+        lastClose = Date()
+
+        // Whatever the user was in before stays in front — but only if nobody else has taken the
+        // front already. Dismissing by clicking straight into another app must not snatch that app's
+        // focus back out from under the click that chose it.
+        if !didLaunch, NSWorkspace.shared.frontmostApplication == .current,
+           let previousApp, previousApp != .current {
+            previousApp.activate()
+        }
+        previousApp = nil
+
+        let dismiss = onDismiss
+        onDismiss = nil
+        dismiss?()
+    }
+
+    /// Closes for the bar, which is taking the keyboard over, and says who the keyboard would have
+    /// gone back to — the bar gives it back there itself, later. Handing it back now as well would
+    /// send it to that app and straight out again.
+    func relinquishKeyboard() -> NSRunningApplication? {
+        let returnApp = previousApp
+        close(didLaunch: true)
+        return returnApp
+    }
+
+    // MARK: - Content
+
+    /// System rows are appended to All Apps rather than given a list of their own, so one search
+    /// reaches an application, a settings pane, a folder and Restart alike. They carry system
+    /// categories, which sort after every application category — so browsing still opens on apps.
+    private func entries() -> [CatalogEntry] {
+        switch searchField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? listSource : .allApps {
+        case .allApps:
+            guard showsSystemItems else { return catalog.entries }
+            var all = catalog.entries + SystemCatalog.settingsPanes() + SystemCatalog.folders()
+            // The power actions have a row of buttons of their own, permanently on screen, so a
+            // section for them as well would be the same four things twice. They still answer to
+            // what you type: "restart" should find Restart whether or not you can see it.
+            if !searchField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
+                all += SystemCatalog.power()
+            }
+            return all
+        case .recentApps:
+            return recents.entries()
+        case .favorites:
+            return favorites().map { url in
+                let name = FileManager.default.displayName(atPath: url.path)
+                return CatalogEntry(url: url, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+            }
+        }
+    }
+
+    private var showingDesktop: Bool {
+        desktopSelected && searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func reload() {
+        guard !grid.isDragging else { pendingCatalog = true; return }
+        let searchActive = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let entries = entries()
+        let displayed = unfiledOnly && !searchActive ? entries.filter {
+            if case .launch = $0.action {
+                return layoutStore.layout.reference(for: $0, catalog: catalog.entries) == nil
+            }
+            return false
+        } : entries
+        let sections = LauncherContent.sections(
+            source: searchActive ? .allApps : listSource, entries: displayed, query: searchField.stringValue)
+        rows = sections.flatMap { section in
+            (section.title.map { [Row.header($0)] } ?? []) + section.entries.map(Row.app)
+        }
+        tabs.selectedSegment = desktopSelected ? 0 : 1
+        powerBar.isHidden = !showsSystemItems
+        powerBarHeight?.constant = showsSystemItems ? Self.powerHeight : 0
+        let layout = layoutStore.layout
+        let unfiled = catalog.entries.filter { layout.reference(for: $0, catalog: catalog.entries) == nil }.count
+        statusButton.title = String(localized: "Unfiled apps") + " · \(unfiled)"
+        statusButton.isHidden = !showingDesktop || folderID != nil
+        viewOptions.isHidden = false
+        folderBackButton.isHidden = !showingDesktop || folderID == nil
+        if let id = folderID, case .folder(let folder)? = layout.items.first(where: { $0.id == id }) {
+            folderBackButton.title = "‹ " + folder.title
+        } else { folderID = nil }
+        if showingDesktop {
+            if scrollView.documentView !== grid { scrollView.documentView = grid }
+            emptyLabel.stringValue = String(localized: "Add apps from All Apps or use the desktop menu.")
+            emptyLabel.isHidden = !layout.items.isEmpty || folderID != nil
+        } else {
+            if scrollView.documentView !== tableView { scrollView.documentView = tableView }
+            emptyLabel.stringValue = emptyMessage
+            emptyLabel.isHidden = !rows.isEmpty
+            tableView.reloadData()
+            selectFirstApp()
+        }
+        scrollView.isHidden = false
+        layoutPanel()
+        refreshGrid()
+    }
+
+    private func refreshGrid() {
+        guard showingDesktop, !grid.isDragging else { return }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let size = scrollView.contentSize
+        grid.configure(items: layoutStore.layout.items, catalog: catalog.entries,
+                       folderID: folderID, width: max(1, size.width), height: size.height)
+    }
+
+    private func reconcileLayout() {
+        var next = layoutStore.layout
+        next.reconcile(with: catalog.entries)
+        if next != layoutStore.layout { saveLayout(next, reload: false) }
+    }
+
+    private func saveLayout(_ layout: LauncherLayout, reload shouldReload: Bool = true) {
+        do { try layoutStore.save(layout) }
+        catch {
+            NSLog("DockHarbor: launcher layout could not be saved: \(error)")
+            if panel.isVisible { showMessage(String(localized: "Could not save desktop layout"), detail: error.localizedDescription) }
+            return
+        }
+        catalog.configure(extraPaths: layout.extraScanPaths)
+        if shouldReload { reload() }
+    }
+
+    private func editLayout(_ edit: (inout LauncherLayout) -> Void) {
+        var next = layoutStore.layout
+        edit(&next)
+        saveLayout(next)
+    }
+
+    private var emptyMessage: String {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty {
+            return String(
+                localized: "No apps match “\(query)”",
+                comment: "Shown in place of the list when a search finds nothing")
+        }
+        return switch listSource {
+        case .allApps: String(
+            localized: "Still looking…", comment: "Shown while the applications folders are being scanned")
+        case .recentApps: String(
+            localized: "No recent apps yet", comment: "Shown when nothing has been launched yet")
+        case .favorites: String(
+            localized: "Pin an app to the bar to see it here",
+            comment: "Shown when the Favourites list is empty")
+        }
+    }
+
+    /// A file's own icon where there is a file, and a symbol where there is not.
+    private func icon(for entry: CatalogEntry) -> NSImage {
+        if let url = entry.url {
+            return IconService.shared.icon(for: url, key: entry.bundleID.map { "app:\($0)" },
+                                           pointSize: Self.iconSize, scale: panel.backingScaleFactor)
+        }
+        let name = entry.symbolName ?? "questionmark"
+        let configuration = NSImage.SymbolConfiguration(pointSize: Self.iconSize * 0.72, weight: .regular)
+        return NSImage(systemSymbolName: name, accessibilityDescription: entry.name)?
+            .withSymbolConfiguration(configuration) ?? NSImage()
+    }
+
+    // MARK: - Selection
+
+    private func appRow(from index: Int, step: Int) -> Int? {
+        var candidate = index
+        while candidate >= 0 && candidate < rows.count {
+            if case .app = rows[candidate] { return candidate }
+            candidate += step
+        }
+        return nil
+    }
+
+    private func selectFirstApp() {
+        guard let row = appRow(from: 0, step: 1) else { return }
+        select(row)
+    }
+
+    private func select(_ row: Int) {
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tableView.scrollRowToVisible(row)
+    }
+
+    private func moveSelection(by step: Int) {
+        guard !showingDesktop else { return }
+        let current = tableView.selectedRow
+        let start = current < 0 ? (step > 0 ? 0 : rows.count - 1) : current + step
+        // Stopping at the ends rather than wrapping: the list is grouped and long, and a jump from
+        // Utilities back to Books reads as a glitch.
+        if let row = appRow(from: start, step: step) { select(row) }
+    }
+
+    private func activateSelection() {
+        guard !showingDesktop, rows.indices.contains(tableView.selectedRow),
+              case .app(let entry) = rows[tableView.selectedRow] else { return }
+        perform(entry)
+    }
+
+    private func perform(_ entry: CatalogEntry) {
+        switch entry.action {
+        case .launch(let url):
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                showMessage(String(localized: "Application unavailable"), detail: entry.name)
+                return
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        case .open(let url):
+            NSWorkspace.shared.open(url)
+        case .power(let action):
+            // The launcher closes first either way: a confirmation sheet belonging to a panel that
+            // is about to vanish would go with it, and the alert has to outlive the list.
+            close(didLaunch: true)
+            power.perform(action)
+            return
+        }
+        close(didLaunch: true)
+    }
+
+    @objc private func rowClicked() {
+        let row = tableView.clickedRow
+        guard row >= 0, row < rows.count, case .app(let entry) = rows[row] else { return }
+        perform(entry)
+    }
+
+    @objc private func openApplicationsFolder() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
+        close(didLaunch: true)
+    }
+
+    @objc private func showSettings() {
+        // `didLaunch` here means "we are handing the front to someone else": the settings window is
+        // about to take it, so putting the previously frontmost app back would fight with it.
+        close(didLaunch: true)
+        onShowSettings?()
+    }
+
+    // MARK: - Geometry
+
+    private func height(for row: Row) -> CGFloat {
+        switch row {
+        case .header: Self.headerHeight
+        case .app: Self.rowHeight
+        }
+    }
+
+    /// Anchored to the inward edge of the launcher button, then clamped into the screen — the same
+    /// rule `ItemView.present(_:)` used to get from `NSMenu` for free.
+    private func layoutPanel() {
+        guard !isLayingOut else { return }
+        isLayingOut = true
+        defer { isLayingOut = false }
+        let visible = (anchorScreen ?? panel.screen ?? NSScreen.main)?.visibleFrame ?? .zero
+        let margin = Self.screenMargin
+        let availableWidth = max(1, visible.width - 2 * margin)
+        let availableHeight = max(1, visible.height - 2 * margin)
+        let size = NSSize(width: min(rememberedSize.width, availableWidth),
+                          height: min(rememberedSize.height, availableHeight))
+        var origin = switch edge {
+        case .bottom: NSPoint(x: anchor.minX, y: anchor.maxY + Self.gap)
+        case .left: NSPoint(x: anchor.maxX + Self.gap, y: anchor.maxY - size.height)
+        case .right: NSPoint(x: anchor.minX - Self.gap - size.width, y: anchor.maxY - size.height)
+        }
+        if centerPanel { origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2) }
+        origin.x = min(max(origin.x, visible.minX + margin), visible.maxX - size.width - margin)
+        origin.y = min(max(origin.y, visible.minY + margin), visible.maxY - size.height - margin)
+        let frame = NSRect(origin: origin, size: size)
+        if panel.frame != frame { panel.setFrame(frame, display: panel.isVisible) }
+    }
+
+    // MARK: - Construction
+
+    private func buildPanel() {
+        let effect = NSVisualEffectView()
+        effect.material = .menu
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 10
+        effect.layer?.masksToBounds = true
+        panel.contentView = effect
+        panel.delegate = self
+        panel.minSize = NSSize(width: 340, height: 300)
+
+        tabs.target = self
+        tabs.action = #selector(tabChanged)
+        tabs.selectedSegment = 0
+        tabs.segmentStyle = .rounded
+        statusButton.target = self
+        statusButton.action = #selector(showUnfiled)
+        statusButton.isBordered = false
+        statusButton.font = .systemFont(ofSize: 12)
+        folderBackButton.target = self
+        folderBackButton.action = #selector(backToDesktop)
+        folderBackButton.isBordered = false
+        folderBackButton.font = .systemFont(ofSize: 12, weight: .medium)
+        viewOptions.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: String(localized: "Desktop Options"))
+        viewOptions.target = self
+        viewOptions.action = #selector(showOptions)
+        viewOptions.isBordered = false
+        viewOptions.toolTip = String(localized: "Desktop Options")
+        grid.onOpen = { [weak self] app in self?.openDesktopApp(app) }
+        grid.onOpenFolder = { [weak self] folder in
+            self?.folderID = folder.id
+            self?.reload()
+            self?.scrollView.contentView.scroll(to: .zero)
+        }
+        grid.onCloseFolder = { [weak self] in self?.backToDesktop() }
+        grid.onMenu = { [weak self] id, view, event in
+            self?.showGridMenu(id: id, view: view, event: event)
+        }
+        grid.onDrop = { [weak self] id, drop in self?.dropItem(id, drop: drop) }
+        grid.onDragging = { [weak self] dragging in
+            guard let self, !dragging, self.pendingCatalog else { return }
+            self.pendingCatalog = false
+            DispatchQueue.main.async { [weak self] in self?.reconcileLayout(); self?.reload() }
+        }
+        tableView.contextMenu = { [weak self] row in
+            guard let self, self.rows.indices.contains(row), case .app(let entry) = self.rows[row] else { return nil }
+            return self.appMenu(entry, app: self.layoutStore.layout.reference(for: entry, catalog: self.catalog.entries))
+        }
+
+        searchField.controlSize = .large
+        searchField.font = .systemFont(ofSize: 14)
+        searchField.delegate = self
+        searchField.sendsWholeSearchString = false
+        searchField.sendsSearchStringImmediately = true
+        searchField.focusRingType = .none
+
+        tableView.headerView = nil
+        tableView.backgroundColor = .clear
+        tableView.style = .plain
+        tableView.gridStyleMask = []
+        tableView.intercellSpacing = .zero
+        tableView.rowSizeStyle = .custom
+        tableView.selectionHighlightStyle = .regular
+        tableView.allowsEmptySelection = true
+        tableView.allowsMultipleSelection = false
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(rowClicked)
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("launcher"))
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+
+        scrollView.documentView = tableView
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.scrollerStyle = .overlay
+
+        emptyLabel.alignment = .center
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.lineBreakMode = .byTruncatingTail
+
+        footerButton.title = String(
+            localized: "Open Applications Folder",
+            comment: "Button at the bottom of the launcher")
+        footerButton.image = NSImage(
+            systemSymbolName: "folder", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        footerButton.imagePosition = .imageLeading
+        footerButton.bezelStyle = .accessoryBarAction
+        footerButton.isBordered = false
+        footerButton.font = .systemFont(ofSize: 13)
+        footerButton.contentTintColor = .secondaryLabelColor
+        footerButton.target = self
+        footerButton.action = #selector(openApplicationsFolder)
+
+        settingsButton.image = NSImage(
+            systemSymbolName: "gearshape",
+            accessibilityDescription: String(
+                localized: "Settings", comment: "Name of the settings window"))?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.bezelStyle = .accessoryBarAction
+        settingsButton.isBordered = false
+        settingsButton.contentTintColor = .secondaryLabelColor
+        settingsButton.toolTip = String(
+            localized: "DockHarbor Settings", comment: "Tooltip on the launcher's settings button")
+        settingsButton.setAccessibilityLabel(String(
+            localized: "Settings", comment: "Name of the settings window"))
+        // A search field swallows Tab and the list is driven from it; keeping the button out of the
+        // key loop stops Tab from quietly moving focus off the field mid-search.
+        settingsButton.refusesFirstResponder = true
+        settingsButton.target = self
+        settingsButton.action = #selector(showSettings)
+
+        buildPowerBar()
+
+        let separator = NSBox()
+        separator.boxType = .separator
+
+        for view in
+            [searchField, settingsButton, scrollView, emptyLabel, separator, powerBar, footerButton,
+             tabs, statusButton, folderBackButton, viewOptions]
+            as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(view)
+        }
+
+        let padding = Self.padding
+        NSLayoutConstraint.activate([
+            searchField.bottomAnchor.constraint(equalTo: powerBar.topAnchor, constant: -padding),
+            searchField.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
+            searchField.trailingAnchor.constraint(
+                equalTo: settingsButton.leadingAnchor, constant: -padding / 2),
+            searchField.heightAnchor.constraint(equalToConstant: Self.searchHeight),
+
+            settingsButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            settingsButton.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
+            settingsButton.widthAnchor.constraint(equalToConstant: Self.searchHeight),
+            settingsButton.heightAnchor.constraint(equalToConstant: Self.searchHeight),
+
+            tabs.topAnchor.constraint(equalTo: effect.topAnchor, constant: padding),
+            tabs.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
+            tabs.heightAnchor.constraint(equalToConstant: 30),
+            viewOptions.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
+            viewOptions.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            viewOptions.widthAnchor.constraint(equalToConstant: 28),
+            statusButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -8),
+            statusButton.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            statusButton.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 5),
+            folderBackButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -8),
+            folderBackButton.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            folderBackButton.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 5),
+            scrollView.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: padding),
+            scrollView.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
+
+            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
+            emptyLabel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
+
+            separator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: searchField.topAnchor, constant: -padding),
+
+            powerBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
+            powerBar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
+            powerBar.bottomAnchor.constraint(equalTo: footerButton.topAnchor),
+
+            footerButton.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding + 4),
+            footerButton.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -padding),
+            footerButton.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            footerButton.heightAnchor.constraint(equalToConstant: Self.footerHeight),
+        ])
+
+        let height = powerBar.heightAnchor.constraint(equalToConstant: Self.powerHeight)
+        height.isActive = true
+        powerBarHeight = height
+    }
+
+    /// Sleep, Log Out, Restart and Shut Down as a permanent row, rather than four rows in a list you
+    /// have to scroll to the bottom of.
+    ///
+    /// Icon-only and evenly spread, so the row reads as a strip of controls rather than as more
+    /// list. Every one of them names itself in a tooltip, because a power symbol and a restart
+    /// symbol are not worth guessing between.
+    private func buildPowerBar() {
+        powerBar.orientation = .horizontal
+        powerBar.distribution = .fillEqually
+        powerBar.spacing = 0
+
+        for (index, action) in PowerAction.allCases.enumerated() {
+            let button = NSButton()
+            button.image = NSImage(
+                systemSymbolName: action.symbolName, accessibilityDescription: action.searchName)?
+                .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+            button.imagePosition = .imageOnly
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.contentTintColor = .secondaryLabelColor
+            button.toolTip = action.title
+            button.setAccessibilityLabel(action.searchName)
+            // The search field owns the keyboard the whole time the launcher is open; letting Tab
+            // reach these would move focus off the field mid-search.
+            button.refusesFirstResponder = true
+            button.tag = index
+            button.target = self
+            button.action = #selector(powerButtonClicked(_:))
+            powerBar.addArrangedSubview(button)
+        }
+    }
+
+    @objc private func powerButtonClicked(_ sender: NSButton) {
+        guard PowerAction.allCases.indices.contains(sender.tag) else { return }
+        let action = PowerAction.allCases[sender.tag]
+        // Closed first: the confirmation alert has to outlive the panel it was asked from.
+        close(didLaunch: true)
+        power.perform(action)
+    }
+}
+
+// MARK: - Window
+
+extension LauncherPanelController: NSWindowDelegate {
+    /// Clicking anywhere else — another app, the desktop, the bar — dismisses, which is what a menu
+    /// does and what the user expects from something that took their focus.
+    func windowDidResignKey(_ notification: Notification) {
+        guard !isTearingDown, !grid.isDragging, menuDepth == 0, modalDepth == 0 else { return }
+        close()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard !isLayingOut else { return }
+        rememberedSize = panel.frame.size
+        UserDefaults.standard.set(NSStringFromSize(rememberedSize), forKey: "launcherPanelSize")
+        refreshGrid()
+    }
+}
+
+// MARK: - Search field
+
+extension LauncherPanelController: NSSearchFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        reload()
+    }
+
+    /// The search field keeps the first responder the whole time the launcher is open, so the keys
+    /// that drive the list have to be borrowed from it here.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)):
+            moveSelection(by: 1)
+        case #selector(NSResponder.moveUp(_:)):
+            moveSelection(by: -1)
+        case #selector(NSResponder.insertNewline(_:)):
+            activateSelection()
+        case #selector(NSResponder.cancelOperation(_:)):
+            // Escape backs out one step at a time: clear the search, then close.
+            if searchField.stringValue.isEmpty {
+                if folderID != nil { folderID = nil; reload() }
+                else { close() }
+            } else {
+                searchField.stringValue = ""
+                reload()
+            }
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+// MARK: - List
+
+extension LauncherPanelController: NSTableViewDataSource, NSTableViewDelegate {
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        height(for: rows[row])
+    }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        if case .header = rows[row] { return true }
+        return false
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        if case .header = rows[row] { return false }
+        return true
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        LauncherRowView()
+    }
+
+    func tableView(
+        _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
+    ) -> NSView? {
+        switch rows[row] {
+        case .header(let title):
+            let identifier = NSUserInterfaceItemIdentifier("header")
+            let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
+                ?? LauncherHeaderCell(identifier: identifier)
+            cell.textField?.stringValue = title
+            return cell
+        case .app(let entry):
+            let identifier = NSUserInterfaceItemIdentifier("app")
+            let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
+                ?? LauncherAppCell(identifier: identifier, iconSize: Self.iconSize)
+            cell.textField?.stringValue = entry.name
+            cell.imageView?.image = icon(for: entry)
+            return cell
+        }
+    }
+}
+
+// MARK: - Cells
+
+/// Draws its own selection so the highlight is a rounded pill like a menu's, and reports itself as
+/// emphasized whatever the first responder is — the search field holds that the whole time, and an
+/// unemphasized grey highlight would read as "this list is not listening".
+private final class LauncherRowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { true }
+        set { _ = newValue }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 2), xRadius: 6, yRadius: 6).fill()
+    }
+
+    /// A group row is drawn as an opaque gradient slab with a rule under it — a source-list look
+    /// that reads as a seam across the blur here. The panel's own material is the background.
+    override func drawBackground(in dirtyRect: NSRect) {}
+    override func drawSeparator(in dirtyRect: NSRect) {}
+}
+
+private final class LauncherAppCell: NSTableCellView {
+    init(identifier: NSUserInterfaceItemIdentifier, iconSize: CGFloat) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        let image = NSImageView()
+        image.imageScaling = .scaleProportionallyUpOrDown
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 14)
+        label.lineBreakMode = .byTruncatingTail
+        imageView = image
+        textField = label
+
+        for view in [image, label] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            image.centerYAnchor.constraint(equalTo: centerYAnchor),
+            image.widthAnchor.constraint(equalToConstant: iconSize),
+            image.heightAnchor.constraint(equalToConstant: iconSize),
+
+            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            textField?.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+        }
+    }
+}
+
+private final class LauncherHeaderCell: NSTableCellView {
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        textField = label
+
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// A heading is not selectable, so it must never take the emphasized text colour.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { textField?.textColor = .secondaryLabelColor }
+    }
+}
+
+// MARK: - Desktop and management
+
+private extension LauncherPanelController {
+    @objc func tabChanged() {
+        desktopSelected = tabs.selectedSegment == 0
+        if !desktopSelected { listSource = .allApps }
+        unfiledOnly = false
+        folderID = nil
+        searchField.stringValue = ""
+        reload()
+        panel.makeFirstResponder(searchField)
+        scrollView.contentView.scroll(to: .zero)
+    }
+
+    @objc func showUnfiled() {
+        desktopSelected = false
+        listSource = .allApps
+        unfiledOnly = true
+        folderID = nil
+        searchField.stringValue = ""
+        reload()
+        panel.makeFirstResponder(searchField)
+    }
+
+    @objc func backToDesktop() {
+        folderID = nil
+        reload()
+        scrollView.contentView.scroll(to: .zero)
+    }
+
+    func openDesktopApp(_ app: LauncherApplication) {
+        guard let entry = app.resolve(in: catalog.entries), let url = entry.url,
+              FileManager.default.fileExists(atPath: url.path) else {
+            showMessage(String(localized: "Application unavailable"), detail: app.name)
+            return
+        }
+        perform(entry)
+    }
+
+    func dropItem(_ id: UUID, drop: LauncherGridView.Drop) {
+        let parent = folderID
+        let layout = layoutStore.layout
+        let ids = parent.flatMap { folder in
+            layout.items.first { $0.id == folder }?.applications.map(\.id)
+        } ?? layout.items.map(\.id)
+        let destination = drop.target.flatMap { target -> UUID? in
+            guard drop.after, let index = ids.firstIndex(of: target) else { return target }
+            return index + 1 < ids.count ? ids[index + 1] : nil
+        }
+        if let app = layout.applications.first(where: { $0.id == id }), parent != nil {
+            if drop.outsideFolder {
+                folderID = nil
+                let root = layout.items.map(\.id)
+                let target = drop.target.flatMap { id -> UUID? in
+                    guard drop.after, let index = root.firstIndex(of: id) else { return id }
+                    return index + 1 < root.count ? root[index + 1] : nil
+                }
+                editLayout { $0.moveApp(app, to: nil, before: target) }
+            } else {
+                editLayout { $0.moveApp(app, to: parent, before: destination) }
+            }
+        } else if drop.merge, let target = drop.target,
+                  layout.applications.contains(where: { $0.id == id }) {
+            editLayout { $0.merge(id, into: target, title: String(localized: "New Folder")) }
+        } else {
+            editLayout { $0.reorder(id, before: destination) }
+        }
+    }
+
+    @objc func showOptions() {
+        let menu = managedMenu()
+        menu.addItem(command(String(localized: "Add Dock Favorites")) { [weak self] in
+            guard let self else { return }
+            self.editLayout { layout in
+                for url in self.favorites() {
+                    if let entry = self.catalog.entries.first(where: { $0.url?.standardizedFileURL == url.standardizedFileURL }) {
+                        if layout.reference(for: entry, catalog: self.catalog.entries) == nil {
+                            layout.add(entry, catalog: self.catalog.entries)
+                        }
+                    }
+                }
+            }
+        })
+        menu.addItem(command(String(localized: "New Folder")) { [weak self] in self?.newFolder() })
+        menu.addItem(.separator())
+        for (source, title) in [(AppsMenuSource.allApps, String(localized: "All Apps")),
+                                (.favorites, String(localized: "Favourites")),
+                                (.recentApps, String(localized: "Recent Apps"))] {
+            let item = command(title) { [weak self] in
+                self?.desktopSelected = false
+                self?.listSource = source
+                self?.unfiledOnly = false
+                self?.folderID = nil
+                self?.searchField.stringValue = ""
+                self?.reload()
+            }
+            item.state = !desktopSelected && listSource == source ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(command(String(localized: "Add Application Scan Folder")) { [weak self] in self?.addScanFolder() })
+        for path in layoutStore.layout.extraScanPaths {
+            menu.addItem(command(String(localized: "Remove Scan Folder") + " · " + URL(fileURLWithPath: path).lastPathComponent) { [weak self] in
+                self?.editLayout { $0.extraScanPaths.removeAll { $0 == path } }
+            })
+        }
+        menu.addItem(command(String(localized: "Export Desktop Layout")) { [weak self] in self?.exportDesktop() })
+        menu.addItem(command(String(localized: "Import Desktop Layout")) { [weak self] in self?.importDesktop() })
+        let center = command(String(localized: "Center Launcher")) { [weak self] in
+            guard let self else { return }
+            self.centerPanel.toggle()
+            UserDefaults.standard.set(self.centerPanel, forKey: "launcherPanelCentered")
+            self.layoutPanel()
+        }
+        center.state = centerPanel ? .on : .off
+        menu.addItem(center)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: viewOptions.bounds.height), in: viewOptions)
+    }
+
+    func newFolder() {
+        requestName(String(localized: "New Folder"), current: String(localized: "New Folder")) { [weak self] name in
+            self?.desktopSelected = true
+            self?.folderID = nil
+            self?.searchField.stringValue = ""
+            self?.editLayout { $0.items.append(.folder(LauncherFolder(title: name, apps: []))) }
+        }
+    }
+
+    func showGridMenu(id: UUID, view: NSView, event: NSEvent) {
+        let layout = layoutStore.layout
+        let menu: NSMenu
+        if case .folder(let folder)? = layout.items.first(where: { $0.id == id }) {
+            menu = folderMenu(folder)
+        } else if let app = layout.applications.first(where: { $0.id == id }) {
+            if let entry = app.resolve(in: catalog.entries) {
+                menu = appMenu(entry, app: app)
+            } else {
+                menu = managedMenu()
+                menu.addItem(command(String(localized: "Remove from Desktop")) { [weak self] in
+                    self?.editLayout { $0.removeApp(app.id) }
+                })
+            }
+        } else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    func folderMenu(_ folder: LauncherFolder) -> NSMenu {
+        let menu = managedMenu()
+        menu.addItem(command(String(localized: "Open Folder")) { [weak self] in
+            self?.folderID = folder.id
+            self?.reload()
+        })
+        menu.addItem(command(String(localized: "Rename Folder")) { [weak self] in
+            self?.requestName(String(localized: "Rename Folder"), current: folder.title) { name in
+                self?.editLayout { layout in
+                    var changed = folder
+                    changed.title = name
+                    layout.updateFolder(changed)
+                }
+            }
+        })
+        let sizes = NSMenu()
+        for style in LauncherFolderStyle.allCases {
+            let item = command(style.label) { [weak self] in
+                self?.editLayout { layout in
+                    var changed = folder
+                    changed.style = style
+                    layout.updateFolder(changed)
+                }
+            }
+            item.state = style == folder.style ? .on : .off
+            sizes.addItem(item)
+        }
+        let size = NSMenuItem(title: String(localized: "Folder Size"), action: nil, keyEquivalent: "")
+        size.submenu = sizes
+        menu.addItem(size)
+        menu.addItem(command(String(localized: "Dissolve Folder")) { [weak self] in
+            self?.folderID = nil
+            self?.editLayout { $0.dissolve(folder.id) }
+        })
+        return menu
+    }
+
+    func appMenu(_ entry: CatalogEntry, app: LauncherApplication?) -> NSMenu {
+        let menu = managedMenu()
+        menu.addItem(command(String(localized: "Open")) { [weak self] in self?.perform(entry) })
+        guard case .launch(let url) = entry.action else { return menu }
+        menu.addItem(command(String(localized: "Show in Finder")) { [weak self] in
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            self?.close(didLaunch: true)
+        })
+        let running = runningApps(at: url)
+        if !running.isEmpty {
+            menu.addItem(command(String(localized: "Quit")) { running.forEach { _ = $0.terminate() } })
+            menu.addItem(command(String(localized: "Force Quit")) { [weak self] in
+                self?.confirmForceQuit(entry, running: running)
+            })
+        }
+        menu.addItem(command(String(localized: "Application Information")) { [weak self] in
+            self?.showApplicationInfo(entry)
+        })
+        menu.addItem(.separator())
+        if let app {
+            menu.addItem(command(String(localized: "Remove from Desktop")) { [weak self] in
+                self?.editLayout { $0.removeApp(app.id) }
+            })
+            if layoutStore.layout.items.contains(where: { item in
+                if case .folder(let folder) = item { return folder.apps.contains(where: { $0.id == app.id }) }
+                return false
+            }) {
+                menu.addItem(command(String(localized: "Move to Desktop")) { [weak self] in
+                    self?.editLayout { $0.moveApp(app, to: nil) }
+                })
+            }
+        } else {
+            menu.addItem(command(String(localized: "Add to Desktop")) { [weak self] in
+                guard let self else { return }
+                self.editLayout { $0.add(entry, catalog: self.catalog.entries) }
+            })
+        }
+        let folders = layoutStore.layout.items.compactMap { item -> LauncherFolder? in
+            if case .folder(let folder) = item { return folder }
+            return nil
+        }
+        let moveMenu = NSMenu()
+        for folder in folders {
+            moveMenu.addItem(command(folder.title) { [weak self] in
+                guard let self else { return }
+                self.editLayout { $0.add(entry, catalog: self.catalog.entries, to: folder.id) }
+            })
+        }
+        if !folders.isEmpty {
+            let item = NSMenuItem(title: String(localized: "Move to Folder"), action: nil, keyEquivalent: "")
+            item.submenu = moveMenu
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let trash = command(String(localized: "Move to Trash…")) { [weak self] in self?.confirmTrash(entry) }
+        trash.isEnabled = LauncherUninstall.canTrash(url)
+        menu.addItem(trash)
+        for cleaner in LauncherUninstall.availableCleaners() {
+            let item = command(String(localized: "Open in Uninstaller") + " · " + cleaner.name) { [weak self] in
+                guard LauncherUninstall.canTrash(url) else { return }
+                NSWorkspace.shared.open([url], withApplicationAt: cleaner.url, configuration: NSWorkspace.OpenConfiguration())
+                self?.close(didLaunch: true)
+            }
+            item.isEnabled = LauncherUninstall.canTrash(url)
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    func runningApps(at url: URL) -> [NSRunningApplication] {
+        let candidate = url.resolvingSymlinksInPath().standardizedFileURL
+        return NSWorkspace.shared.runningApplications.filter {
+            $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == candidate
+        }
+    }
+
+    func confirmForceQuit(_ entry: CatalogEntry, running: [NSRunningApplication]) {
+        confirm(String(localized: "Force Quit"), detail: entry.name) {
+            running.forEach { _ = $0.forceTerminate() }
+        }
+    }
+
+    func confirmTrash(_ entry: CatalogEntry) {
+        guard let url = entry.url, LauncherUninstall.canTrash(url) else { return }
+        guard runningApps(at: url).isEmpty else {
+            showMessage(String(localized: "Quit the application before uninstalling"), detail: entry.name)
+            return
+        }
+        confirm(String(localized: "Move to Trash…"), detail: entry.name + "\n" + url.path) { [weak self] in
+            guard let self, self.runningApps(at: url).isEmpty, LauncherUninstall.canTrash(url),
+                  Bundle(url: url)?.bundleIdentifier == entry.bundleID || entry.bundleID == nil else { return }
+            Task {
+                let error = await Task.detached(priority: .utility) {
+                    Trash.moveToTrash([url]).first?.1.localizedDescription
+                }.value
+                if let error { self.showMessage(String(localized: "Could not move application to Trash"), detail: error) }
+                else { self.catalog.invalidate() }
+            }
+        }
+    }
+
+    func showApplicationInfo(_ entry: CatalogEntry) {
+        guard let url = entry.url else { return }
+        let bundle = Bundle(url: url)
+        let version = bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let architectures = bundle?.executableArchitectures?.map { number in
+            switch number.int32Value {
+            case 0x0100000c: "Apple Silicon"
+            case 0x01000007: "Intel 64-bit"
+            default: number.stringValue
+            }
+        }.joined(separator: ", ") ?? "—"
+        Task {
+            let bytes = await Task.detached(priority: .utility) { LauncherUninstall.bundleSize(url) }.value
+            guard self.panel.isVisible else { return }
+            let size = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+            let detail = [entry.name, String(localized: "Version") + " " + version,
+                          architectures, size, entry.bundleID ?? "—", url.path].joined(separator: "\n")
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Application Information")
+            alert.informativeText = detail
+            alert.addButton(withTitle: String(localized: "Copy"))
+            alert.addButton(withTitle: String(localized: "Close"))
+            self.present(alert) { response in
+                if response == .alertFirstButtonReturn {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(detail, forType: .string)
+                }
+            }
+        }
+    }
+
+    func showMessage(_ title: String, detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: String(localized: "OK"))
+        present(alert) { _ in }
+    }
+
+    func confirm(_ title: String, detail: String, action: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: String(localized: "Confirm")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        present(alert) { if $0 == .alertFirstButtonReturn { action() } }
+    }
+
+    func requestName(_ title: String, current: String, action: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        let text = NSTextField(string: current)
+        text.frame.size = NSSize(width: 260, height: 24)
+        alert.accessoryView = text
+        alert.window.initialFirstResponder = text
+        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        present(alert) { response in
+            let name = text.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if response == .alertFirstButtonReturn, !name.isEmpty { action(name) }
+        }
+    }
+
+    func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        guard panel.isVisible else { return }
+        modalDepth += 1
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            self?.modalDepth -= 1
+            completion(response)
+            guard let self, self.modalDepth == 0, self.pendingCatalog else { return }
+            self.pendingCatalog = false
+            self.reconcileLayout()
+            if self.panel.isVisible { self.reload() }
+        }
+    }
+
+    func addScanFolder() {
+        let chooser = NSOpenPanel()
+        chooser.canChooseDirectories = true
+        chooser.canChooseFiles = false
+        chooser.allowsMultipleSelection = false
+        modalDepth += 1
+        chooser.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.modalDepth -= 1
+            guard response == .OK, let url = chooser.url else { return }
+            self.editLayout { layout in
+                let path = url.standardizedFileURL.path
+                if !layout.extraScanPaths.contains(path) { layout.extraScanPaths.append(path) }
+            }
+        }
+    }
+
+    func exportDesktop() {
+        let chooser = NSSavePanel()
+        chooser.nameFieldStringValue = "launcher-layout.json"
+        modalDepth += 1
+        chooser.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.modalDepth -= 1
+            guard response == .OK, let url = chooser.url else { return }
+            do { try Persistence.encode(self.layoutStore.layout).write(to: url, options: .atomic) }
+            catch { self.showMessage(String(localized: "Could not save desktop layout"), detail: error.localizedDescription) }
+        }
+    }
+
+    func importDesktop() {
+        let chooser = NSOpenPanel()
+        chooser.canChooseFiles = true
+        chooser.canChooseDirectories = false
+        chooser.allowsMultipleSelection = false
+        modalDepth += 1
+        chooser.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.modalDepth -= 1
+            guard response == .OK, let url = chooser.url else { return }
+            do {
+                let layout = try LauncherLayoutStore.decode(Data(contentsOf: url))
+                self.confirm(String(localized: "Replace Desktop Layout?"), detail: url.lastPathComponent) {
+                    self.folderID = nil
+                    self.saveLayout(layout)
+                }
+            } catch {
+                self.showMessage(String(localized: "Could not import desktop layout"), detail: error.localizedDescription)
+            }
+        }
+    }
+
+    func managedMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        return menu
+    }
+
+    func command(_ title: String, action: @escaping () -> Void) -> NSMenuItem {
+        LauncherCommandItem(title: title, handler: action)
+    }
+}
+
+extension LauncherPanelController: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) { menuDepth += 1 }
+    func menuDidClose(_ menu: NSMenu) {
+        menuDepth = max(0, menuDepth - 1)
+        if menuDepth == 0 && pendingCatalog {
+            pendingCatalog = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.reconcileLayout()
+                if self.panel.isVisible { self.reload() }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class LauncherCommandItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        target = self
+    }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func invoke() {
+        let handler = handler
+        DispatchQueue.main.async { handler() }
+    }
+}
+
+@MainActor
+private final class LauncherCatalogTable: NSTableView {
+    var contextMenu: ((Int) -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        return row >= 0 ? contextMenu?(row) : nil
+    }
+}
