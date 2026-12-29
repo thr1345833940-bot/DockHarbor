@@ -58,7 +58,7 @@ final class PowerService {
             alert.icon = symbol
         }
         alert.addButton(withTitle: action.searchName)
-        let cancel = alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
         // Escape cancels, as it does in every other alert on the system. Without this the only way
         // out of a dialog you opened by accident is to click the one button you did not want.
         cancel.keyEquivalent = "\u{1b}"

@@ -67,7 +67,7 @@ final class BadgeService {
     /// mtime of `badges.json` when we last read it, so an untouched file costs one `stat` a tick
     /// rather than a file read and a JSON decode.
     private var configurationStamp: Double?
-    private var inFlight: Set<String> = []
+    private var inFlight = RequestTokens()
     private var poll: Poll?
 
     /// How often we look for work. Individual sources have their own, longer, periods.
@@ -87,6 +87,7 @@ final class BadgeService {
     func stop() {
         poll?.invalidate()
         poll = nil
+        inFlight.invalidateAll()
         reader.stop()
     }
 
@@ -102,6 +103,13 @@ final class BadgeService {
 
         let next = persistence.loadBadgeConfiguration()
         guard next != configuration else { return }
+        let previous = configuration.sources.filter(\.isEnabled)
+        let current = next.sources.filter(\.isEnabled)
+        for source in previous where !current.contains(source) {
+            inFlight.invalidate(source.bundleID)
+            commandCounts.removeValue(forKey: source.bundleID)
+            lastRun.removeValue(forKey: source.bundleID)
+        }
         configuration = next
         // Drop numbers for sources that have gone away, so removing one clears its badge — and,
         // for an app the Dock badges itself, hands the cell back to the real number.
@@ -122,7 +130,7 @@ final class BadgeService {
     }
 
     private func run(_ source: BadgeSource) {
-        inFlight.insert(source.bundleID)
+        let token = inFlight.begin(source.bundleID)
         lastRun[source.bundleID] = Date()
         let command = source.command
         let id = source.bundleID
@@ -132,7 +140,7 @@ final class BadgeService {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     // A source removed while its command was running must not resurrect its badge.
-                    guard self.inFlight.remove(id) != nil else { return }
+                    guard self.inFlight.finish(id, token: token) else { return }
                     self.apply(value, for: id)
                 }
             }

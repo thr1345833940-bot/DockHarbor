@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import TrashKit
 
 /// The launcher popup: a search field, a grouped list of apps, and a way into the Applications
@@ -1224,6 +1225,7 @@ private extension LauncherPanelController {
 
     func exportDesktop() {
         let chooser = NSSavePanel()
+        chooser.allowedContentTypes = [.json]
         chooser.nameFieldStringValue = "launcher-layout.json"
         modalDepth += 1
         chooser.beginSheetModal(for: panel) { [weak self] response in
@@ -1237,6 +1239,7 @@ private extension LauncherPanelController {
 
     func importDesktop() {
         let chooser = NSOpenPanel()
+        chooser.allowedContentTypes = [.json]
         chooser.canChooseFiles = true
         chooser.canChooseDirectories = false
         chooser.allowsMultipleSelection = false
@@ -1247,9 +1250,12 @@ private extension LauncherPanelController {
             guard response == .OK, let url = chooser.url else { return }
             do {
                 let layout = try LauncherLayoutStore.decode(Data(contentsOf: url))
-                self.confirm(String(localized: "Replace Desktop Layout?"), detail: url.lastPathComponent) {
-                    self.folderID = nil
-                    self.saveLayout(layout)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.panel.isVisible else { return }
+                    self.confirm(String(localized: "Replace Desktop Layout?"), detail: url.lastPathComponent) {
+                        self.folderID = nil
+                        self.saveLayout(layout)
+                    }
                 }
             } catch {
                 self.showMessage(String(localized: "Could not import desktop layout"), detail: error.localizedDescription)

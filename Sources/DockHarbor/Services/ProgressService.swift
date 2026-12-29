@@ -51,6 +51,7 @@ final class ProgressService {
         didSet {
             guard tracksMedia != oldValue else { return }
             if !tracksMedia {
+                mediaInFlight.invalidateAll()
                 positions.removeAll()
                 lastRun.removeAll()
             }
@@ -77,7 +78,8 @@ final class ProgressService {
     private var positions: [String: MediaPosition] = [:]
     private var commandFractions: [String: Double] = [:]
     private var lastRun: [String: Date] = [:]
-    private var inFlight: Set<String> = []
+    private var inFlight = RequestTokens()
+    private var mediaInFlight = RequestTokens()
     private var pollTimer: Poll?
     private var drawTimer: Poll?
 
@@ -108,6 +110,8 @@ final class ProgressService {
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
+        inFlight.invalidateAll()
+        mediaInFlight.invalidateAll()
         stopDrawing()
     }
 
@@ -125,6 +129,13 @@ final class ProgressService {
 
         let next = persistence.loadProgressConfiguration()
         guard next != configuration else { return }
+        let previous = configuration.sources.filter(\.isEnabled)
+        let current = next.sources.filter(\.isEnabled)
+        for source in previous where !current.contains(source) {
+            inFlight.invalidate(source.bundleID)
+            commandFractions.removeValue(forKey: source.bundleID)
+            lastRun.removeValue(forKey: source.bundleID)
+        }
         configuration = next
         // Removing a source clears its bar rather than freezing it at whatever it last reported.
         let known = Set(next.sources.filter(\.isEnabled).map(\.bundleID))
@@ -157,15 +168,15 @@ final class ProgressService {
 
     private func ask(_ player: MediaPlayer) {
         let id = player.bundleID
-        guard !inFlight.contains(id) else { return }
-        inFlight.insert(id)
+        guard !mediaInFlight.contains(id) else { return }
+        let token = mediaInFlight.begin(id)
 
         let script = player.script
         DispatchQueue.global(qos: .utility).async {
             let output = ProgressService.runScript(script, timeout: ProgressService.scriptTimeout)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard self.inFlight.remove(id) != nil, self.tracksMedia else { return }
+                    guard self.mediaInFlight.finish(id, token: token), self.tracksMedia else { return }
                     let sample = output.flatMap { player.parse($0, now: Date()) }
                     if self.positions[id] != sample { self.positions[id] = sample }
                     self.syncDrawing()
@@ -187,7 +198,7 @@ final class ProgressService {
     }
 
     private func run(_ source: ProgressCommand) {
-        inFlight.insert(source.bundleID)
+        let token = inFlight.begin(source.bundleID)
         lastRun[source.bundleID] = Date()
         let command = source.command
         let id = source.bundleID
@@ -197,7 +208,7 @@ final class ProgressService {
             let fraction = output.flatMap { ProgressReport.fraction(fromCommandOutput: $0) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard self.inFlight.remove(id) != nil else { return }
+                    guard self.inFlight.finish(id, token: token) else { return }
                     if let fraction {
                         self.commandFractions[id] = fraction
                     } else {

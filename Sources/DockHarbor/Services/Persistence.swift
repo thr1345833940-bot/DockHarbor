@@ -56,11 +56,22 @@ final class Persistence {
         _ = FileManager.default.createFile(atPath: mediumAppsSetupURL.path, contents: Data())
     }
 
+    /// Resolve relative links against their containing folder before comparing applications.
+    private func mediumAppDestination(_ link: URL) -> URL? {
+        guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+        else { return nil }
+        return URL(fileURLWithPath: destination, relativeTo: link.deletingLastPathComponent())
+            .standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    private func mediumAppLinks() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: mediumAppsURL,
+            includingPropertiesForKeys: nil)) ?? []
+    }
+
     func containsInMediumApps(_ application: URL) -> Bool {
-        (try? FileManager.default.contentsOfDirectory(atPath: mediumAppsURL.path))?.contains {
-            (try? FileManager.default.destinationOfSymbolicLink(
-                atPath: mediumAppsURL.appendingPathComponent($0).path)) == application.path
-        } ?? false
+        let target = application.standardizedFileURL.resolvingSymlinksInPath()
+        return mediumAppLinks().contains { mediumAppDestination($0)?.path == target.path }
     }
 
     func addToMediumApps(_ application: URL) throws {
@@ -69,16 +80,17 @@ final class Persistence {
         let bundleID = Bundle(url: application)?.bundleIdentifier ?? UUID().uuidString
         let name = application.deletingPathExtension().lastPathComponent
         let link = folder.appendingPathComponent("\(name) · \(bundleID).app")
+        // Only remove a broken symbolic link. A real file or a live link belongs to the user.
+        if let destination = mediumAppDestination(link),
+           !FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: link)
+        }
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: application)
     }
 
     func removeFromMediumApps(_ application: URL) {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: mediumAppsURL.path)
-        else { return }
-        for name in names {
-            let link = mediumAppsURL.appendingPathComponent(name)
-            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == application.path
-            else { continue }
+        let target = application.standardizedFileURL.resolvingSymlinksInPath()
+        for link in mediumAppLinks() where mediumAppDestination(link)?.path == target.path {
             try? FileManager.default.removeItem(at: link)
         }
     }

@@ -20,3 +20,9 @@ Independent derivative of Eskele (base 30da2c4); see NOTICE.md. The original loc
 ## Next
 
 Review the local app and docs site (run `make docs` from the project root). After explicit publication approval, create the public independent DockHarbor GitHub repository, push main, and enable Pages from main /docs. Use separate distribution credentials for any notarized release. No remote publication has been performed.
+
+## Review fixes
+
+- Fixed clock menu dispatch, stale badge/progress completions with per-request tokens, and medium-app path matching and broken-link replacement. Real files and live links are preserved.
+- Localized power cancellation and copyright notices, added JSON filtering and deferred desktop import confirmation. Corrected the packaging comment.
+- Full make test passed with 717 tests (678 app, 26 DockPrefsKit, 13 TrashKit). Release built, strict signature verified and installed at the standard local Applications path. Eskele was quit normally before launching DockHarbor. Accessibility and interactive acceptance await the user's permission grant.

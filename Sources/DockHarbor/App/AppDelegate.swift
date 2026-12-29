@@ -1289,7 +1289,7 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     @objc private func openCalendarItem(_ sender: NSMenuItem) {
-        guard let item = sender.representedObject as? DockItem else { return }
+        guard let item = item(from: sender) else { return }
         model.activate(item)
     }
 

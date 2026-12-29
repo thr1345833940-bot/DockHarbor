@@ -16,7 +16,7 @@ stop:
 	@pkill -x DockHarbor 2>/dev/null || true
 
 # Signed, notarised DMG. Needs SIGN_IDENTITY (and NOTARY_PROFILE or NOTARY_KEY to notarise).
-# Releases are made by .github/workflows/release.yml, not by hand; this is for trying the pipeline.
+# Distribution packaging is run locally with the credentials described in Scripts/package.sh.
 package:
 	@Scripts/package.sh
 

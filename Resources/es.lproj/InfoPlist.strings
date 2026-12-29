@@ -2,4 +2,4 @@
 "Add to DockHarbor" = "Añadir a DockHarbor";
 "CFBundleName" = "DockHarbor";
 "NSAppleEventsUsageDescription" = "DockHarbor pide a Finder que vacíe la papelera. macOS no ofrece otro método.";
-"NSHumanReadableCopyright" = "Eskele original © 2026 Hossain Alhaidari";
+"NSHumanReadableCopyright" = "Basado en Eskele. Copyright original © 2026 Hossain Alhaidari";

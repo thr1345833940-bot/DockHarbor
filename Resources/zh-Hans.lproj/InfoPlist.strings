@@ -17,7 +17,7 @@
 
 /* The copyright line at the foot of the About panel and of Finder's Get Info window. Keep the
    name as it is; translate only the word "Copyright" where your language has its own. */
-"NSHumanReadableCopyright" = "版权 © 2026 Hossain Alhaidari";
+"NSHumanReadableCopyright" = "基于 Eskele，原作版权 © 2026 Hossain Alhaidari";
 
 /* Shown by macOS in the Automation consent prompt, and afterwards in System Settings ▸ Privacy &
    Security ▸ Automation. It has to say why the app wants to control Finder. */
