@@ -14,6 +14,54 @@ enum ScreenMetrics {
             .uint32Value
     }
 
+    static func displayUUID(of displayID: CGDirectDisplayID) -> String {
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
+           let string = CFUUIDCreateString(nil, uuid) as String? {
+            return string
+        }
+        return "display-\(displayID)"
+    }
+
+    static func isSplitsVirtualDisplay(_ displayID: CGDirectDisplayID) -> Bool {
+        CGDisplayVendorNumber(displayID) == ConnectedDisplay.splitsVendorID
+    }
+
+    /// Stable per-display key for persisting overrides.
+    ///
+    /// Physical displays use their hardware UUID so identical monitors stay distinct. Splits
+    /// virtual displays hash split ratios and HiDPI flags into their serial number (which changes
+    /// their UUID whenever a divider moves), so when a virtual display's name is unique among
+    /// connected virtual displays we key it by `splits:<name>` so settings survive ratio tweaks.
+    static func displayKey(of screen: NSScreen, among screens: [NSScreen] = NSScreen.screens) -> String {
+        guard let id = displayID(of: screen) else { return screen.localizedName }
+        if isSplitsVirtualDisplay(id) {
+            let name = screen.localizedName
+            let virtualMatches = screens.filter { candidate in
+                guard let cid = displayID(of: candidate), isSplitsVirtualDisplay(cid) else { return false }
+                return candidate.localizedName == name
+            }
+            if virtualMatches.count == 1 && !name.isEmpty {
+                return "splits:\(name)"
+            }
+        }
+        return displayUUID(of: id)
+    }
+
+    static func connectedDisplays(screens: [NSScreen] = NSScreen.screens) -> [ConnectedDisplay] {
+        let menuBarID = menuBarScreen.flatMap(displayID(of:))
+        return screens.compactMap { screen in
+            guard let id = displayID(of: screen) else { return nil }
+            return ConnectedDisplay(
+                displayID: id,
+                key: displayKey(of: screen, among: screens),
+                name: screen.localizedName,
+                width: Int(screen.frame.width.rounded()),
+                height: Int(screen.frame.height.rounded()),
+                isVirtual: isSplitsVirtualDisplay(id),
+                isMenuBar: id == menuBarID)
+        }
+    }
+
     /// Space the menu bar reserves at the top of *this* screen, or 0 if it has none.
     ///
     /// A secondary screen without "Displays have separate Spaces" has no menu bar, and insetting for

@@ -146,3 +146,73 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     layout.includeInstalledApps(entries)
     #expect(layout == snapshot)
 }
+
+@Test func moveAppBeforeItselfInsideFolderDoesNotTeleportToEnd() {
+    let entries = ["A", "B", "C", "D"].map { launcherEntry($0, bundleID: "test.\($0)") }
+    let apps = entries.map(LauncherApplication.init)
+    let folder = LauncherFolder(title: "Work", apps: apps)
+    var layout = LauncherLayout(items: [.folder(folder)])
+
+    layout.moveApp(apps[2], to: folder.id, before: apps[2].id)
+    guard case .folder(let updated) = layout.items.first else {
+        Issue.record("Folder missing")
+        return
+    }
+    #expect(updated.apps.map(\.id) == apps.map(\.id))
+}
+
+@Test func moveAppBeforeItselfAtDesktopRootDoesNotTeleportToEnd() {
+    let entries = ["A", "B", "C", "D"].map { launcherEntry($0, bundleID: "test.\($0)") }
+    let apps = entries.map(LauncherApplication.init)
+    var layout = LauncherLayout(items: apps.map(LauncherItem.app))
+
+    layout.moveApp(apps[1], to: nil, before: apps[1].id)
+    #expect(layout.items.map(\.id) == apps.map(\.id))
+}
+
+@Test func catalogIndexResolvesExactMovedAndPathBoundEntries() {
+    let exact = launcherEntry("Exact", bundleID: "test.exact")
+    let moved = launcherEntry("Moved", root: "/Users/test/Applications", bundleID: "test.moved")
+    let dup1 = launcherEntry("Dup", root: "/Applications", bundleID: "test.dup")
+    let dup2 = launcherEntry("Dup", root: "/Users/test/Applications", bundleID: "test.dup")
+    let catalog = [exact, moved, dup1, dup2]
+    let index = LauncherCatalogIndex(catalog)
+
+    let exactApp = LauncherApplication(exact)
+    #expect(exactApp.resolve(in: index) == exact)
+
+    var movedApp = LauncherApplication(launcherEntry("Moved", root: "/Applications", bundleID: "test.moved"))
+    #expect(movedApp.resolve(in: index) == moved)
+    movedApp.pathBound = true
+    #expect(movedApp.resolve(in: index) == nil)
+
+    let missingDup = LauncherApplication(launcherEntry("Dup", root: "/opt/Dup", bundleID: "test.dup"))
+    #expect(missingDup.resolve(in: index) == nil)
+}
+
+@MainActor
+@Test func launcherGridDropTargetBridgesGapsAndRowEnds() {
+    let a = UUID(), b = UUID(), c = UUID()
+    let targets = [
+        LauncherGridView.Target(id: a, frame: NSRect(x: 12, y: 12, width: 88, height: 88)),
+        LauncherGridView.Target(id: b, frame: NSRect(x: 106, y: 12, width: 88, height: 88)),
+        LauncherGridView.Target(id: c, frame: NSRect(x: 200, y: 12, width: 88, height: 88)),
+    ]
+
+    // Dropping right in the 6pt gap between A and B resolves cleanly instead of failing.
+    let gap = LauncherGridView.resolveDropTarget(
+        at: NSPoint(x: 103, y: 50), in: targets, excluding: c, spacing: 6)
+    #expect(gap?.target.id == a || gap?.target.id == b)
+    #expect(gap != nil)
+
+    // Dropping in trailing space past the last tile snaps after C.
+    let trailing = LauncherGridView.resolveDropTarget(
+        at: NSPoint(x: 340, y: 50), in: targets, excluding: a, spacing: 6)
+    #expect(trailing?.target.id == c)
+    #expect(trailing?.after == true)
+
+    // Dropping back onto the dragged tile itself is a clean no-op.
+    let selfHit = LauncherGridView.resolveDropTarget(
+        at: NSPoint(x: 140, y: 50), in: targets, excluding: b, spacing: 6)
+    #expect(selfHit == nil)
+}

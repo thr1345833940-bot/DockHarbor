@@ -50,7 +50,6 @@ final class LauncherPanelController: NSObject {
     private let tabs = NSSegmentedControl(labels: [String(localized: "Launcher Desktop"), String(localized: "All Apps")],
                                           trackingMode: .selectOne, target: nil, action: nil)
     private let viewOptions = NSButton()
-    private let statusButton = NSButton()
     private let folderBackButton = NSButton()
     private let layoutStore = LauncherLayoutStore()
     private var desktopSelected = true
@@ -60,7 +59,6 @@ final class LauncherPanelController: NSObject {
     private var pendingCatalog = false
     private var isLayingOut = false
     private var listSource: AppsMenuSource = .allApps
-    private var unfiledOnly = false
     private var rememberedSize = NSSize(width: 740, height: 550)
     private var centerPanel = false
     private let footerButton = NSButton()
@@ -139,13 +137,13 @@ final class LauncherPanelController: NSObject {
         desktopSelected = true
         folderID = nil
         listSource = source
-        unfiledOnly = false
         tabs.selectedSegment = 0
         searchField.placeholderString = String(localized: "Search \(AppsMenuSource.allApps.title)")
         // Next time this opens, the list should be current.
         catalog.refreshIfStale(maxAge: 0)
         reconcileLayout()
         reload()
+        scrollToTop()
 
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front == .current ? handedOver : front
@@ -223,14 +221,8 @@ final class LauncherPanelController: NSObject {
         guard !grid.isDragging else { pendingCatalog = true; return }
         let searchActive = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let entries = entries()
-        let displayed = unfiledOnly && !searchActive ? entries.filter {
-            if case .launch = $0.action {
-                return layoutStore.layout.reference(for: $0, catalog: catalog.entries) == nil
-            }
-            return false
-        } : entries
         let sections = LauncherContent.sections(
-            source: searchActive ? .allApps : listSource, entries: displayed, query: searchField.stringValue)
+            source: searchActive ? .allApps : listSource, entries: entries, query: searchField.stringValue)
         rows = sections.flatMap { section in
             (section.title.map { [Row.header($0)] } ?? []) + section.entries.map(Row.app)
         }
@@ -238,9 +230,6 @@ final class LauncherPanelController: NSObject {
         powerBar.isHidden = !showsSystemItems
         powerBarHeight?.constant = showsSystemItems ? Self.powerHeight : 0
         let layout = layoutStore.layout
-        let unfiled = catalog.entries.filter { layout.reference(for: $0, catalog: catalog.entries) == nil }.count
-        statusButton.title = String(localized: "Unfiled apps") + " · \(unfiled)"
-        statusButton.isHidden = true
         viewOptions.isHidden = false
         folderBackButton.isHidden = !showingDesktop || folderID == nil
         if let id = folderID, case .folder(let folder)? = layout.items.first(where: { $0.id == id }) {
@@ -265,11 +254,15 @@ final class LauncherPanelController: NSObject {
         layoutPanel()
         refreshGrid()
         if documentChanged {
-            scrollView.contentView.scroll(to: .zero)
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-            scrollView.contentView.needsDisplay = true
+            scrollToTop()
             scrollView.needsDisplay = true
         }
+    }
+
+    private func scrollToTop() {
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        scrollView.contentView.needsDisplay = true
     }
 
     private func refreshGrid() {
@@ -460,10 +453,6 @@ final class LauncherPanelController: NSObject {
         tabs.action = #selector(tabChanged)
         tabs.selectedSegment = 0
         tabs.segmentStyle = .rounded
-        statusButton.target = self
-        statusButton.action = #selector(showUnfiled)
-        statusButton.isBordered = false
-        statusButton.font = .systemFont(ofSize: 12)
         folderBackButton.target = self
         folderBackButton.action = #selector(backToDesktop)
         folderBackButton.isBordered = false
@@ -474,11 +463,7 @@ final class LauncherPanelController: NSObject {
         viewOptions.isBordered = false
         viewOptions.toolTip = String(localized: "Desktop Options")
         grid.onOpen = { [weak self] app in self?.openDesktopApp(app) }
-        grid.onOpenFolder = { [weak self] folder in
-            self?.folderID = folder.id
-            self?.reload()
-            self?.scrollView.contentView.scroll(to: .zero)
-        }
+        grid.onOpenFolder = { [weak self] folder in self?.openFolder(folder.id) }
         grid.onCloseFolder = { [weak self] in self?.backToDesktop() }
         grid.onMenu = { [weak self] id, view, event in
             self?.showGridMenu(id: id, view: view, event: event)
@@ -570,7 +555,7 @@ final class LauncherPanelController: NSObject {
 
         for view in
             [searchField, settingsButton, scrollView, emptyLabel, separator, powerBar, footerButton,
-             tabs, statusButton, folderBackButton, viewOptions]
+             tabs, folderBackButton, viewOptions]
             as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(view)
@@ -595,9 +580,6 @@ final class LauncherPanelController: NSObject {
             viewOptions.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
             viewOptions.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
             viewOptions.widthAnchor.constraint(equalToConstant: 28),
-            statusButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -8),
-            statusButton.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
-            statusButton.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 5),
             folderBackButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -8),
             folderBackButton.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
             folderBackButton.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 5),
@@ -708,7 +690,7 @@ extension LauncherPanelController: NSSearchFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             // Escape backs out one step at a time: clear the search, then close.
             if searchField.stringValue.isEmpty {
-                if folderID != nil { folderID = nil; reload() }
+                if folderID != nil { backToDesktop() }
                 else { close() }
             } else {
                 searchField.stringValue = ""
@@ -862,28 +844,23 @@ private extension LauncherPanelController {
     @objc func tabChanged() {
         desktopSelected = tabs.selectedSegment == 0
         if !desktopSelected { listSource = .allApps }
-        unfiledOnly = false
         folderID = nil
         searchField.stringValue = ""
         reload()
         panel.makeFirstResponder(searchField)
-        scrollView.contentView.scroll(to: .zero)
+        scrollToTop()
     }
 
-    @objc func showUnfiled() {
-        desktopSelected = false
-        listSource = .allApps
-        unfiledOnly = true
-        folderID = nil
-        searchField.stringValue = ""
+    func openFolder(_ id: UUID) {
+        folderID = id
         reload()
-        panel.makeFirstResponder(searchField)
+        scrollToTop()
     }
 
     @objc func backToDesktop() {
         folderID = nil
         reload()
-        scrollView.contentView.scroll(to: .zero)
+        scrollToTop()
     }
 
     func openDesktopApp(_ app: LauncherApplication) {
@@ -896,6 +873,7 @@ private extension LauncherPanelController {
     }
 
     func dropItem(_ id: UUID, drop: LauncherGridView.Drop) {
+        guard drop.target != nil || drop.outsideFolder else { return }
         let parent = folderID
         let layout = layoutStore.layout
         let ids = parent.flatMap { folder in
@@ -935,10 +913,10 @@ private extension LauncherPanelController {
             let item = command(title) { [weak self] in
                 self?.desktopSelected = false
                 self?.listSource = source
-                self?.unfiledOnly = false
                 self?.folderID = nil
                 self?.searchField.stringValue = ""
                 self?.reload()
+                self?.scrollToTop()
             }
             item.state = !desktopSelected && listSource == source ? .on : .off
             menu.addItem(item)
@@ -991,17 +969,17 @@ private extension LauncherPanelController {
     }
 
     func folderMenu(_ folder: LauncherFolder) -> NSMenu {
+        let folderID = folder.id
         let menu = managedMenu()
         menu.addItem(command(String(localized: "Open Folder")) { [weak self] in
-            self?.folderID = folder.id
-            self?.reload()
+            self?.openFolder(folderID)
         })
         menu.addItem(command(String(localized: "Rename Folder")) { [weak self] in
             self?.requestName(String(localized: "Rename Folder"), current: folder.title) { name in
                 self?.editLayout { layout in
-                    var changed = folder
-                    changed.title = name
-                    layout.updateFolder(changed)
+                    guard case .folder(var current)? = layout.items.first(where: { $0.id == folderID }) else { return }
+                    current.title = name
+                    layout.updateFolder(current)
                 }
             }
         })
@@ -1009,9 +987,9 @@ private extension LauncherPanelController {
         for style in LauncherFolderStyle.allCases {
             let item = command(style.label) { [weak self] in
                 self?.editLayout { layout in
-                    var changed = folder
-                    changed.style = style
-                    layout.updateFolder(changed)
+                    guard case .folder(var current)? = layout.items.first(where: { $0.id == folderID }) else { return }
+                    current.style = style
+                    layout.updateFolder(current)
                 }
             }
             item.state = style == folder.style ? .on : .off
@@ -1022,7 +1000,7 @@ private extension LauncherPanelController {
         menu.addItem(size)
         menu.addItem(command(String(localized: "Delete Folder")) { [weak self] in
             self?.folderID = nil
-            self?.editLayout { $0.dissolve(folder.id) }
+            self?.editLayout { $0.dissolve(folderID) }
         })
         return menu
     }
@@ -1193,13 +1171,17 @@ private extension LauncherPanelController {
         guard panel.isVisible else { return }
         modalDepth += 1
         alert.beginSheetModal(for: panel) { [weak self] response in
-            self?.modalDepth -= 1
             completion(response)
-            guard let self, self.modalDepth == 0, self.pendingCatalog else { return }
-            self.pendingCatalog = false
-            self.reconcileLayout()
-            if self.panel.isVisible { self.reload() }
+            self?.endModal()
         }
+    }
+
+    private func endModal() {
+        modalDepth = max(0, modalDepth - 1)
+        guard modalDepth == 0, pendingCatalog else { return }
+        pendingCatalog = false
+        reconcileLayout()
+        if panel.isVisible { reload() }
     }
 
     func addScanFolder() {
@@ -1210,12 +1192,13 @@ private extension LauncherPanelController {
         modalDepth += 1
         chooser.beginSheetModal(for: panel) { [weak self] response in
             guard let self else { return }
-            self.modalDepth -= 1
-            guard response == .OK, let url = chooser.url else { return }
-            self.editLayout { layout in
-                let path = url.standardizedFileURL.path
-                if !layout.extraScanPaths.contains(path) { layout.extraScanPaths.append(path) }
+            if response == .OK, let url = chooser.url {
+                self.editLayout { layout in
+                    let path = url.standardizedFileURL.path
+                    if !layout.extraScanPaths.contains(path) { layout.extraScanPaths.append(path) }
+                }
             }
+            self.endModal()
         }
     }
 
@@ -1226,10 +1209,15 @@ private extension LauncherPanelController {
         modalDepth += 1
         chooser.beginSheetModal(for: panel) { [weak self] response in
             guard let self else { return }
-            self.modalDepth -= 1
+            defer { self.endModal() }
             guard response == .OK, let url = chooser.url else { return }
             do { try Persistence.encode(self.layoutStore.layout).write(to: url, options: .atomic) }
-            catch { self.showMessage(String(localized: "Could not save desktop layout"), detail: error.localizedDescription) }
+            catch {
+                let message = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in
+                    self?.showMessage(String(localized: "Could not save desktop layout"), detail: message)
+                }
+            }
         }
     }
 
@@ -1242,19 +1230,25 @@ private extension LauncherPanelController {
         modalDepth += 1
         chooser.beginSheetModal(for: panel) { [weak self] response in
             guard let self else { return }
-            self.modalDepth -= 1
+            defer { self.endModal() }
             guard response == .OK, let url = chooser.url else { return }
             do {
                 let layout = try LauncherLayoutStore.decode(Data(contentsOf: url))
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.panel.isVisible else { return }
                     self.confirm(String(localized: "Replace Desktop Layout?"), detail: url.lastPathComponent) {
+                        var imported = layout
+                        imported.includeInstalledApps(self.catalog.entries)
                         self.folderID = nil
-                        self.saveLayout(layout)
+                        self.saveLayout(imported)
+                        self.scrollToTop()
                     }
                 }
             } catch {
-                self.showMessage(String(localized: "Could not import desktop layout"), detail: error.localizedDescription)
+                let message = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in
+                    self?.showMessage(String(localized: "Could not import desktop layout"), detail: message)
+                }
             }
         }
     }

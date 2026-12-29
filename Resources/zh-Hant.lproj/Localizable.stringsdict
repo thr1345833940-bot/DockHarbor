@@ -27,7 +27,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>lld</string>
 			<key>other</key>
-			<string>%lld 個專案</string>
+			<string>%lld 個項目</string>
 		</dict>
 	</dict>
 	<key>%lld rows</key>
@@ -69,7 +69,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>lld</string>
 			<key>other</key>
-			<string>確定要永久刪除廢紙簍中的 %lld 個專案嗎？</string>
+			<string>確定要永久清除垃圾桶中的 %lld 個項目嗎？</string>
 		</dict>
 	</dict>
 </dict>

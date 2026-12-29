@@ -248,3 +248,43 @@ private func task(_ name: String, on displays: Set<CGDirectDisplayID>) -> DockIt
     #expect(GlobalHotKey.slotLabel(9) == "0")
     #expect(GlobalHotKey.slotCount == 10)
 }
+
+@Test func perDisplayKeepsMediumAppsDividerWhenPinsPrecedeIt() {
+    var medium = DockItem(kind: .folder(URL(fileURLWithPath: "/tmp/Medium Apps")), isPinned: true)
+    medium.isMediumAppsFolder = true
+    let groups = BarComposition.groups(
+        for: [app("Safari", running: false), task("Mail", on: [2]), medium],
+        groupsPins: true)
+    let strip = BarComposition.strip(
+        leading: [DockItem(kind: .appsMenu)],
+        groups: groups,
+        trailing: [DockItem(kind: .trash(isEmpty: true))])
+
+    #expect(names(BarComposition.onDisplay(strip, 2)) == ["Apps", "Safari", "|", "Mail", "|", "Medium Apps", "Trash"])
+    // Display 1 drops the pin-to-task divider because Mail is elsewhere, but keeps the divider
+    // separating Safari from Medium Apps.
+    #expect(names(BarComposition.onDisplay(strip, 1)) == ["Apps", "Safari", "|", "Medium Apps", "Trash"])
+}
+
+@Test func perDisplayDropsMediumAppsDividerWhenNothingPrecedesIt() {
+    var medium = DockItem(kind: .folder(URL(fileURLWithPath: "/tmp/Medium Apps")), isPinned: true)
+    medium.isMediumAppsFolder = true
+    let groups = BarComposition.groups(
+        for: [task("Mail", on: [2]), medium],
+        groupsPins: true)
+    let strip = BarComposition.strip(
+        leading: [DockItem(kind: .appsMenu)],
+        groups: groups,
+        trailing: [DockItem(kind: .trash(isEmpty: true))])
+
+    #expect(names(BarComposition.onDisplay(strip, 2)) == ["Apps", "Mail", "|", "Medium Apps", "Trash"])
+    #expect(names(BarComposition.onDisplay(strip, 1)) == ["Apps", "Medium Apps", "Trash"])
+}
+
+@Test func userFolderNamedMediumAppsIsNotTreatedAsSpecialStack() {
+    let userFolder = DockItem(kind: .folder(URL(fileURLWithPath: "/Users/example/Desktop/Medium Apps")), isPinned: true)
+    #expect(!userFolder.isMediumAppsFolder)
+    let groups = BarComposition.groups(for: [userFolder], groupsPins: true)
+    #expect(groups.mediumApps.isEmpty)
+    #expect(groups.pins.count == 1)
+}

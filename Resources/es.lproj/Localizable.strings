@@ -48,7 +48,7 @@
 "Apply Design" = "Aplicar diseño";
 "Apps" = "Apps";
 "Apps Menu" = "Menú de apps";
-"Apps that keep running after their last window closes, and apps that are hidden." = "Apps que siguen ejecutándose tras cerrar su última ventana y apps ocultas.";
+"Apps that keep running after their last window closes." = "Apps que siguen abiertas tras cerrar su última ventana.";
 "Apps with no open windows" = "Apps sin ventanas abiertas";
 "Apps you have used most recently." = "Apps que has usado recientemente.";
 "Are you sure you want to permanently erase the items in the Trash?" = "¿Seguro que quieres borrar permanentemente los elementos de la papelera?";
@@ -152,8 +152,8 @@
 "Finance" = "Finanzas";
 "Finder did not reply in time" = "Finder no respondió a tiempo";
 "Finder may still be emptying the Trash. Open it to check before trying again." = "Es posible que Finder siga vaciando la papelera. Ábrela para comprobarlo antes de reintentar.";
-"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, and a hidden app stays so it can be brought back. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "Finder, Mail y otras apps que siguen abiertas tras cerrar su última ventana desaparecen de la barra hasta abrir otra. Las fijadas conservan su posición sin indicador de ejecución, y las ocultas permanecen para recuperarlas. Si todas sus ventanas están en otro espacio, la app no aparece hasta cambiar a él.";
-"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again, and so does a hidden app. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Las apps que siguen abiertas tras cerrar su última ventana y las ocultas pierden el indicador hasta abrir una ventana. La app activa siempre está marcada. Si todas las ventanas están en otro espacio, la app queda sin marca hasta cambiar a él.";
+"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, while hidden running apps move to the Hidden Apps menu at the end of the bar. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "Finder, Mail y otras apps que siguen abiertas tras cerrar su última ventana salen de la barra hasta que abren otra. Una app fijada conserva su lugar y solo pierde el indicador de ejecución, mientras que las apps abiertas ocultas pasan al menú «Apps ocultas» al final de la barra. Las ventanas en otro escritorio no son visibles desde este, por lo que una app con todas sus ventanas en otro espacio sale de la barra hasta que cambias a ella.";
+"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder, Mail y otras apps que siguen abiertas tras cerrar su última ventana pierden el indicador de ejecución hasta que abren otra. Las apps abiertas que están ocultas pasan al menú «Apps ocultas» al final de la barra. La app activa siempre permanece marcada. Las ventanas en otro escritorio no son visibles desde este, por lo que una app con todas sus ventanas en otro espacio queda sin marcar hasta que cambias a ella.";
 "Fit to Icons" = "Ajustar a los iconos";
 "Folder Size" = "Tamaño de carpeta";
 "Folders" = "Carpetas";
@@ -396,7 +396,7 @@
 "Tapped on its own, like the Windows key. Needs Accessibility." = "Pulsa la tecla sola, como la tecla Windows. Requiere Accesibilidad.";
 "Telling which apps have no windows needs Accessibility." = "Identificar apps sin ventanas requiere Accesibilidad.";
 "The 12- or 24-hour choice and the order of day and month come from System Settings ▸ Language & Region, so it agrees with the menu bar's clock. Hover it for the month." = "El formato de 12 o 24 horas y el orden de día y mes siguen Ajustes del Sistema ▸ Idioma y región. Pasa el puntero para ver el mes.";
-"The Trash badges itself with the number of items it holds. macOS gives no app a way to read another app's Dock badge, so anything else comes from a command you supply in badges.json — the file opens with worked examples for Mail and Reminders." = "La papelera muestra el número de elementos. macOS no permite leer los globos del Dock de otras apps. Los demás proceden de comandos en badges.json, que incluye ejemplos de Mail y Recordatorios.";
+"DockHarbor reads standard Dock badges automatically when Accessibility is granted, and the Trash badges itself with the number of items it holds. Use badges.json to add custom sources or override a badge." = "DockHarbor lee automáticamente los globos estándar del Dock cuando tiene acceso de Accesibilidad, y la Papelera muestra su propio recuento. Usa badges.json para añadir fuentes personalizadas o sobrescribir un globo.";
 "The apps you have pinned to the bar." = "Las apps fijadas en la barra.";
 "The bar you arranged yourself. Kept as you left it." = "Tu barra personalizada se conserva tal como la dejaste.";
 "The bar’s appearance, contents and behaviour go back to how a new installation has them. The system Dock stays as it is, and so does what you have put on the bar — pinned items, names and icons." = "Restaura la apariencia, contenido y comportamiento iniciales de la barra. Se conservan el Dock del sistema y los elementos fijados, nombres e iconos.";
@@ -423,7 +423,6 @@
 "Turns hiding the bar until the pointer reaches the edge on or off." = "Activa o desactiva ocultar la barra hasta que el puntero llegue al borde.";
 "Type Shortcut" = "Introducir atajo";
 "Unavailable" = "No disponible";
-"Unfiled apps" = "Apps sin organizar";
 "Unity" = "Unidad";
 "Unused by macOS, and the Start-menu shortcut on Windows." = "No se usa en macOS y es el atajo del menú Inicio de Windows.";
 "Up for the next window, down for the one before. Needs Accessibility." = "Desplázate hacia arriba para la siguiente ventana y hacia abajo para la anterior. Requiere Accesibilidad.";
@@ -445,7 +444,7 @@
 "Without ⌃ or ⌘ this is a key you type with, and it would stop typing in every app. Add ⌃ or ⌘." = "Sin ⌃ o ⌘, la tecla impediría escribir normalmente en todas las apps. Añade ⌃ o ⌘.";
 "You can’t undo this action." = "Esta acción no se puede deshacer.";
 "Your Custom design stays under its tile, one click from coming back." = "Tu diseño personalizado se guarda y puedes recuperarlo con un clic.";
-"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Reserving space keeps maximised windows clear of the bar when it can cover the Dock." = "Los ajustes del Dock se respaldan y restauran al salir de DockHarbor, incluso tras un fallo. Si la barra puede cubrir el Dock, reservar espacio evita que las ventanas maximizadas la tapen.";
+"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display." = "Tus ajustes del Dock se respaldan y se restauran al salir de DockHarbor, incluso tras un cierre inesperado. «Evitar que las ventanas invadan la barra» funciona en todas las pantallas físicas y virtuales de Splits; reservar espacio además alinea las ventanas maximizadas en la pantalla del Dock del sistema.";
 "active" = "activa";
 "badge %lld" = "globo %lld";
 "default" = "por omisión";
@@ -470,3 +469,17 @@
 "“%@” wasn’t ejected." = "No se expulsó «%@».";
 "⌃ and a letter moves the cursor in text fields — ⌃A, ⌃E, ⌃K. Add ⌥, ⇧ or ⌘ to it." = "⌃ y una letra mueven el cursor en campos de texto (⌃A, ⌃E, ⌃K). Añade ⌥, ⇧ o ⌘.";
 "⌘ shortcuts belong to the app in front — ⌘W, ⌘⇧N — and this would take one from every app. Add ⌃ or ⌥." = "Los atajos con ⌘ (⌘W, ⌘⇧N) pertenecen a la app activa. Añade ⌃ o ⌥.";
+"Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back." = "Si lo ocultas, el menú de apps de la barra pasa a ser el acceso: el engranaje junto al campo de búsqueda abre esta ventana para volver a mostrar el icono.";
+"Approve DockHarbor under System Settings ▸ General ▸ Login Items." = "Aprueba DockHarbor en Ajustes del Sistema ▸ General ▸ Ítems de inicio de sesión y extensiones.";
+"Virtual" = "Virtual";
+"Disconnected" = "Desconectada";
+"Display" = "Pantalla";
+"Bar on this display" = "Barra en esta pantalla";
+"Follow Global" = "Seguir ajuste global";
+"Windows shown" = "Ventanas mostradas";
+"Reset This Display" = "Restablecer esta pantalla";
+"Per-Display Settings" = "Ajustes por pantalla";
+"Customize physical displays and Splits virtual screens independently. Any option left on Follow Global uses your main settings, and each screen restores its own profile when connected or split." = "Configura de forma independiente las pantallas físicas y las pantallas virtuales de Splits. Las opciones en «Seguir ajuste global» heredan la configuración principal y cada pantalla recupera su perfil al conectarse o dividirse.";
+"Keep windows clear of the bar" = "Evitar que las ventanas invadan la barra";
+"Automatically keeps standard windows from overlapping visible bars across every physical and virtual display." = "Ajusta automáticamente las ventanas estándar en todas las pantallas físicas y virtuales para que no queden debajo de una barra visible.";
+"Keeping windows clear of the bar needs Accessibility." = "Evitar que las ventanas invadan la barra requiere acceso de Accesibilidad.";

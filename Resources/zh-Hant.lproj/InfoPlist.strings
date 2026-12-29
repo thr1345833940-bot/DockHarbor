@@ -1,5 +1,5 @@
 /* DockHarbor — localized strings. */
 "Add to DockHarbor" = "新增到 DockHarbor";
 "CFBundleName" = "DockHarbor";
-"NSAppleEventsUsageDescription" = "DockHarbor 需要使用 Finder 清倒廢紙簍；macOS 沒有其他可用方式。";
+"NSAppleEventsUsageDescription" = "DockHarbor 需要透過 Finder 清空垃圾桶；macOS 沒有其他可用方式。";
 "NSHumanReadableCopyright" = "基於 Eskele，原作版權 © 2026 Hossain Alhaidari";

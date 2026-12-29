@@ -16,12 +16,46 @@ struct LauncherApplication: Codable, Equatable, Identifiable, Sendable {
     /// A path wins only when it still identifies the same bundle. A unique moved copy may
     /// reconnect, but two copies with the same identifier must not be silently substituted.
     func resolve(in catalog: [CatalogEntry]) -> CatalogEntry? {
-        if let exact = catalog.first(where: {
-            $0.url?.standardizedFileURL.path == path && (bundleID == nil || $0.bundleID == bundleID)
-        }) { return exact }
-        guard pathBound != true, let bundleID else { return nil }
-        let matches = catalog.filter { $0.bundleID == bundleID }
-        return matches.count == 1 ? matches.first : nil
+        resolve(in: LauncherCatalogIndex(catalog))
+    }
+
+    func resolve(in index: LauncherCatalogIndex) -> CatalogEntry? {
+        index.resolve(self)
+    }
+}
+
+/// Pre-indexed view of a catalog so resolving many desktop entries stays O(N) instead of O(N^2).
+struct LauncherCatalogIndex {
+    private let byPath: [String: CatalogEntry]
+    private let byBundleID: [String: [CatalogEntry]]
+
+    init(_ catalog: [CatalogEntry]) {
+        var paths: [String: CatalogEntry] = [:]
+        paths.reserveCapacity(catalog.count)
+        var bundles: [String: [CatalogEntry]] = [:]
+        for entry in catalog {
+            if let path = entry.url?.standardizedFileURL.path, paths[path] == nil {
+                paths[path] = entry
+            }
+            if let id = entry.bundleID {
+                bundles[id, default: []].append(entry)
+            }
+        }
+        byPath = paths
+        byBundleID = bundles
+    }
+
+    func resolve(_ app: LauncherApplication) -> CatalogEntry? {
+        if let exact = byPath[app.path], app.bundleID == nil || exact.bundleID == app.bundleID {
+            return exact
+        }
+        guard app.pathBound != true, let bundleID = app.bundleID,
+              let matches = byBundleID[bundleID], matches.count == 1 else { return nil }
+        return matches[0]
+    }
+
+    func bundleCount(_ bundleID: String) -> Int {
+        byBundleID[bundleID]?.count ?? 0
     }
 }
 
@@ -74,18 +108,36 @@ struct LauncherLayout: Codable, Equatable, Sendable {
     var applications: [LauncherApplication] { items.flatMap(\.applications) }
 
     func reference(for entry: CatalogEntry, catalog: [CatalogEntry]) -> LauncherApplication? {
-        applications.first { $0.resolve(in: catalog)?.url == entry.url }
+        reference(for: entry, index: LauncherCatalogIndex(catalog))
+    }
+
+    func reference(for entry: CatalogEntry, index: LauncherCatalogIndex) -> LauncherApplication? {
+        applications.first { $0.resolve(in: index)?.url == entry.url }
     }
 
     mutating func add(_ entry: CatalogEntry, catalog: [CatalogEntry], to folderID: UUID? = nil) {
         guard entry.url != nil, case .launch = entry.action else { return }
-        var app = reference(for: entry, catalog: catalog) ?? LauncherApplication(entry)
-        if let id = app.bundleID, catalog.filter({ $0.bundleID == id }).count > 1 { app.pathBound = true }
+        let index = LauncherCatalogIndex(catalog)
+        var app = reference(for: entry, index: index) ?? LauncherApplication(entry)
+        if let id = app.bundleID, index.bundleCount(id) > 1 { app.pathBound = true }
         moveApp(app, to: folderID)
         reconcile(with: catalog)
     }
 
     mutating func moveApp(_ app: LauncherApplication, to folderID: UUID?, before target: UUID? = nil) {
+        if target == app.id {
+            if let folderID {
+                if case .folder(let folder)? = items.first(where: { $0.id == folderID }),
+                   folder.apps.contains(where: { $0.id == app.id }) {
+                    return
+                }
+            } else if items.contains(where: {
+                if case .app(let existing) = $0 { return existing.id == app.id }
+                return false
+            }) {
+                return
+            }
+        }
         removeApp(app.id)
         if let folderID, let index = items.firstIndex(where: { $0.id == folderID }),
            case .folder(var folder) = items[index] {
@@ -140,11 +192,15 @@ struct LauncherLayout: Codable, Equatable, Sendable {
     }
 
     mutating func reconcile(with catalog: [CatalogEntry]) {
+        let index = LauncherCatalogIndex(catalog)
+        let appBundleCounts = Dictionary(grouping: applications.compactMap(\.bundleID), by: { $0 })
+            .mapValues(\.count)
         func updated(_ app: LauncherApplication) -> LauncherApplication {
             var result = app
-            if let id = app.bundleID, catalog.filter({ $0.bundleID == id }).count > 1 ||
-                applications.filter({ $0.bundleID == id }).count > 1 { result.pathBound = true }
-            guard let entry = result.resolve(in: catalog), let url = entry.url else { return result }
+            if let id = app.bundleID, index.bundleCount(id) > 1 || appBundleCounts[id, default: 0] > 1 {
+                result.pathBound = true
+            }
+            guard let entry = result.resolve(in: index), let url = entry.url else { return result }
             result.path = url.standardizedFileURL.path
             result.bundleID = entry.bundleID ?? app.bundleID
             result.name = entry.name
@@ -164,16 +220,15 @@ struct LauncherLayout: Codable, Equatable, Sendable {
     /// Temporarily missing entries remain in place so updates do not erase arrangements.
     mutating func includeInstalledApps(_ catalog: [CatalogEntry]) {
         reconcile(with: catalog)
-        let existing = Set(applications.compactMap { $0.resolve(in: catalog)?.url?.standardizedFileURL.path })
-        let counts = Dictionary(grouping: catalog.compactMap { entry -> String? in entry.bundleID }, by: { $0 })
-            .mapValues(\.count)
+        let index = LauncherCatalogIndex(catalog)
+        let existing = Set(applications.compactMap { $0.resolve(in: index)?.url?.standardizedFileURL.path })
         var seen = existing
         let ordered = catalog.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         for entry in ordered {
             guard case .launch = entry.action, let url = entry.url,
                   seen.insert(url.standardizedFileURL.path).inserted else { continue }
             var app = LauncherApplication(entry)
-            if let id = app.bundleID, counts[id, default: 0] > 1 { app.pathBound = true }
+            if let id = app.bundleID, index.bundleCount(id) > 1 { app.pathBound = true }
             items.append(.app(app))
         }
     }

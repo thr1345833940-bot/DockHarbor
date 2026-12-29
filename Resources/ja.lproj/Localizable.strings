@@ -48,7 +48,7 @@
 "Apply Design" = "デザインを適用";
 "Apps" = "アプリ";
 "Apps Menu" = "アプリメニュー";
-"Apps that keep running after their last window closes, and apps that are hidden." = "最後のウィンドウを閉じても実行中のアプリや非表示のアプリ。";
+"Apps that keep running after their last window closes." = "最後のウインドウを閉じた後も起動し続けるアプリ。";
 "Apps with no open windows" = "ウィンドウのないアプリ";
 "Apps you have used most recently." = "最近使ったアプリです。";
 "Are you sure you want to permanently erase the items in the Trash?" = "ゴミ箱の項目を完全に消去してもよろしいですか？";
@@ -152,8 +152,8 @@
 "Finance" = "ファイナンス";
 "Finder did not reply in time" = "Finderから時間内に応答がありませんでした";
 "Finder may still be emptying the Trash. Open it to check before trying again." = "Finderがゴミ箱を空にしている可能性があります。再試行する前に開いて確認してください。";
-"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, and a hidden app stays so it can be brought back. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "Finderやメールなど最後のウィンドウを閉じても実行中のアプリは、再びウィンドウを開くまでバーから消えます。固定アプリは位置を保ち、実行中マークだけ消えます。非表示アプリは戻せるよう残ります。他の操作スペースにしかウィンドウがないアプリは、移動するまで表示されません。";
-"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again, and so does a hidden app. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "最後のウィンドウを閉じても実行中のアプリや非表示アプリは、再びウィンドウを開くまで実行中マークが消えます。使用中のアプリは常に表示されます。他の操作スペースにしかウィンドウがない場合は、移動するまでマークが消えます。";
+"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, while hidden running apps move to the Hidden Apps menu at the end of the bar. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "Finder やメールなど最後のウインドウを閉じた後も起動し続けるアプリは、再びウインドウを開くまでバーから外れます。固定したアプリは位置を保ち起動中インジケータのみ外れ、非表示の起動中アプリはバー末尾の「非表示のアプリ」メニューに移動します。別のデスクトップにあるウインドウはこのデスクトップからは検出できないため、切り替えるまでバーから外れます。";
+"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder やメールなど最後のウインドウを閉じた後も起動し続けるアプリは、再びウインドウを開くまで起動中インジケータが消えます。非表示にした起動中アプリはバー末尾の「非表示のアプリ」メニューに移動します。使用中のアプリには常にマークが付きます。別のデスクトップにあるウインドウはこのデスクトップからは検出できないため、切り替えるまでマークが外れます。";
 "Fit to Icons" = "アイコンに合わせる";
 "Folder Size" = "フォルダのサイズ";
 "Folders" = "フォルダ";
@@ -396,7 +396,7 @@
 "Tapped on its own, like the Windows key. Needs Accessibility." = "Windowsキーのように単独で押します。アクセシビリティの許可が必要です。";
 "Telling which apps have no windows needs Accessibility." = "ウィンドウのないアプリを判別するにはアクセシビリティの許可が必要です。";
 "The 12- or 24-hour choice and the order of day and month come from System Settings ▸ Language & Region, so it agrees with the menu bar's clock. Hover it for the month." = "12・24時間表記と日付の順序はシステム設定 ▸ 言語と地域に従います。メニューバー時計と同じ形式で、ポインタを合わせると月を表示します。";
-"The Trash badges itself with the number of items it holds. macOS gives no app a way to read another app's Dock badge, so anything else comes from a command you supply in badges.json — the file opens with worked examples for Mail and Reminders." = "ゴミ箱は項目数をバッジに表示します。macOSでは他のアプリのDockバッジを読み取れないため、その他のバッジはbadges.jsonに指定したコマンドから取得します。メールとリマインダーの例が含まれます。";
+"DockHarbor reads standard Dock badges automatically when Accessibility is granted, and the Trash badges itself with the number of items it holds. Use badges.json to add custom sources or override a badge." = "アクセシビリティを許可すると、DockHarbor は標準の Dock バッジを自動で読み取ります。ゴミ箱にも項目数が表示されます。カスタムソースの追加やバッジの上書きには badges.json を使います。";
 "The apps you have pinned to the bar." = "バーに固定したアプリ。";
 "The bar you arranged yourself. Kept as you left it." = "自分で配置したバーです。並び順は保存されます。";
 "The bar’s appearance, contents and behaviour go back to how a new installation has them. The system Dock stays as it is, and so does what you have put on the bar — pinned items, names and icons." = "バーの外観、内容、動作を初期設定に戻します。システムDockと固定項目、名前、アイコンは変更しません。";
@@ -423,7 +423,6 @@
 "Turns hiding the bar until the pointer reaches the edge on or off." = "ポインタが画面端に達するまでバーを隠す設定を切り替えます。";
 "Type Shortcut" = "ショートカットを入力";
 "Unavailable" = "利用不可";
-"Unfiled apps" = "未整理のアプリ";
 "Unity" = "ユニティ";
 "Unused by macOS, and the Start-menu shortcut on Windows." = "macOSでは未使用で、Windowsではスタートメニューのショートカットです。";
 "Up for the next window, down for the one before. Needs Accessibility." = "上にスクロールすると次のウィンドウ、下は前のウィンドウです。アクセシビリティの許可が必要です。";
@@ -445,7 +444,7 @@
 "Without ⌃ or ⌘ this is a key you type with, and it would stop typing in every app. Add ⌃ or ⌘." = "⌃または⌘がないと通常の文字入力キーになり、すべてのアプリで入力できなくなります。⌃または⌘を追加してください。";
 "You can’t undo this action." = "この操作は取り消せません。";
 "Your Custom design stays under its tile, one click from coming back." = "カスタムデザインは保存され、クリックするとすぐに戻せます。";
-"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Reserving space keeps maximised windows clear of the bar when it can cover the Dock." = "Dock設定はバックアップされ、DockHarborの終了時やクラッシュ後に復元されます。バーがDockを覆える場合、スペースの確保によって最大化ウィンドウがバーに重ならないようにします。";
+"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display." = "システムの Dock 設定はバックアップされ、DockHarbor の終了時（クラッシュ後を含む）に復元されます。「ウインドウがバーに重ならないようにする」はすべての物理・Splits 仮想ディスプレイで機能し、「バー用に画面スペースを確保」は Dock がある画面での最大化位置合わせにも役立ちます。";
 "active" = "アクティブ";
 "badge %lld" = "バッジ %lld";
 "default" = "デフォルト";
@@ -470,3 +469,17 @@
 "“%@” wasn’t ejected." = "「%@」を取り出せませんでした。";
 "⌃ and a letter moves the cursor in text fields — ⌃A, ⌃E, ⌃K. Add ⌥, ⇧ or ⌘ to it." = "⌃と文字の組み合わせ（⌃A、⌃E、⌃K）はテキスト欄のカーソル操作に使われます。⌥、⇧、⌘のいずれかを追加してください。";
 "⌘ shortcuts belong to the app in front — ⌘W, ⌘⇧N — and this would take one from every app. Add ⌃ or ⌥." = "⌘ショートカット（⌘W、⌘⇧Nなど）は手前のアプリの操作に使われます。⌃または⌥を追加してください。";
+"Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back." = "非表示にしてもバーのアプリメニューから設定を開けます。検索欄の横にある歯車ボタンからこのウインドウを開き、いつでもアイコンを戻せます。";
+"Approve DockHarbor under System Settings ▸ General ▸ Login Items." = "「システム設定 ▸ 一般 ▸ ログイン項目と機能拡張」で DockHarbor を許可してください。";
+"Virtual" = "仮想";
+"Disconnected" = "未接続";
+"Display" = "ディスプレイ";
+"Bar on this display" = "このディスプレイのバー";
+"Follow Global" = "全体設定に従う";
+"Windows shown" = "表示するウインドウ";
+"Reset This Display" = "このディスプレイの設定をリセット";
+"Per-Display Settings" = "ディスプレイごとの設定";
+"Customize physical displays and Splits virtual screens independently. Any option left on Follow Global uses your main settings, and each screen restores its own profile when connected or split." = "物理ディスプレイと Splits 仮想ディスプレイを個別に設定できます。「全体設定に従う」のままの項目は基本設定を引き継ぎ、接続や分割の切り替え時に各画面の設定が自動で復元されます。";
+"Keep windows clear of the bar" = "ウインドウがバーに重ならないようにする";
+"Automatically keeps standard windows from overlapping visible bars across every physical and virtual display." = "すべての物理ディスプレイおよび仮想ディスプレイで標準ウインドウを自動調整し、表示中のバーの下に潜り込まないようにします。";
+"Keeping windows clear of the bar needs Accessibility." = "ウインドウの重なりを防ぐにはアクセシビリティ権限が必要です。";

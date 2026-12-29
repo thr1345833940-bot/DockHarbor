@@ -113,10 +113,15 @@ enum BarComposition {
     /// a second bar without a launcher on it would be a worse bar.
     static func onDisplay(_ items: [DockItem], _ display: CGDirectDisplayID) -> [DockItem] {
         var kept = items.filter { $0.displays.isEmpty || $0.displays.contains(display) }
-        // The divider the bar inserts for itself earns its place by having tasks on the far side of
+        // The divider between pins and tasks earns its place by having tasks on the far side of
         // it. On a display where none of them landed it is a line at the end of the pins.
-        if let divider = kept.firstIndex(where: \.isImplicitSeparator),
+        if let divider = kept.firstIndex(where: \.isPinDivider),
            !kept[(divider + 1)...].contains(where: \.isTask) {
+            kept.remove(at: divider)
+        }
+        // The divider before Medium Apps earns its place only while pins or tasks precede it.
+        if let divider = kept.firstIndex(where: \.isMediumAppsDivider),
+           !kept[..<divider].contains(where: { $0.isPinLauncher || $0.isTask }) {
             kept.remove(at: divider)
         }
         return kept

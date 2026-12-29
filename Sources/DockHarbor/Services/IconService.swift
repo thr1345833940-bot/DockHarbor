@@ -9,6 +9,8 @@ final class IconService {
     static let shared = IconService()
 
     private let cache = NSCache<NSString, NSImage>()
+    private var stampCache: [String: (stamp: Int, checkedAt: TimeInterval)] = [:]
+    private static let stampTTL: TimeInterval = 30
 
     /// Files the user has dropped into `Icons/`, by override key. Pushed in rather than looked up so
     /// this stays a renderer with no opinion about where the folder is or when it changed.
@@ -110,11 +112,12 @@ final class IconService {
     }
 
     /// A light stack preview: a few real app icons remain visible through the folder's open face.
-    func mediumAppsIcon(pointSize: CGFloat, scale: CGFloat) -> NSImage {
-        let folder = Persistence.shared.mediumAppsURL
-        let stamp = modificationStamp(of: folder)
+    func mediumAppsIcon(
+        folder: URL = Persistence.shared.mediumAppsURL, pointSize: CGFloat, scale: CGFloat
+    ) -> NSImage {
+        let stamp = modificationStamp(of: folder, cached: false)
         let px = pixelSize(pointSize: pointSize, scale: scale)
-        let key = "medium-apps|\(px)|\(stamp)" as NSString
+        let key = "medium-apps|\(folder.path)|\(px)|\(stamp)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
 
         let urls = ((try? FileManager.default.contentsOfDirectory(
@@ -122,8 +125,6 @@ final class IconService {
             .filter { $0.pathExtension == "app" }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .prefix(4)
-        let image = NSImage(size: NSSize(width: pointSize, height: pointSize))
-        image.lockFocus()
         let side = pointSize * 0.40
         let inset = pointSize * 0.05
         let positions = [
@@ -132,23 +133,44 @@ final class IconService {
             NSPoint(x: inset, y: inset),
             NSPoint(x: pointSize * 0.53, y: inset),
         ]
-        for (url, origin) in zip(urls, positions) {
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            icon.draw(in: NSRect(origin: origin, size: NSSize(width: side, height: side)),
-                      from: .zero, operation: .sourceOver, fraction: 0.86)
+        let icons = urls.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px, pixelsHigh: px,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return NSImage() }
+        rep.size = NSSize(width: pointSize, height: pointSize)
+
+        NSGraphicsContext.saveGraphicsState()
+        if let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = context
+            context.imageInterpolation = .high
+            for (icon, origin) in zip(icons, positions) {
+                icon.draw(in: NSRect(origin: origin, size: NSSize(width: side, height: side)),
+                          from: .zero, operation: .sourceOver, fraction: 0.86)
+            }
+            let outline = NSBezierPath(roundedRect: NSRect(
+                x: 0.5, y: 0.5, width: pointSize - 1, height: pointSize - 1),
+                xRadius: pointSize * 0.17, yRadius: pointSize * 0.17)
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            outline.lineWidth = max(0.7, pointSize * 0.035)
+            outline.stroke()
         }
-        let outline = NSBezierPath(roundedRect: NSRect(
-            x: 0.5, y: 0.5, width: pointSize - 1, height: pointSize - 1),
-            xRadius: pointSize * 0.17, yRadius: pointSize * 0.17)
-        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-        outline.lineWidth = max(0.7, pointSize * 0.035)
-        outline.stroke()
-        image.unlockFocus()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: NSSize(width: pointSize, height: pointSize))
+        image.addRepresentation(rep)
         cache.setObject(image, forKey: key)
         return image
     }
 
-    func clear() { cache.removeAllObjects() }
+    func clear() {
+        cache.removeAllObjects()
+        stampCache.removeAll()
+    }
 
     /// The user's own icon for a cell, rendered exactly like a real one — same cache, same
     /// downscale-never-upscale rule, same mtime in the key so replacing the file takes effect.
@@ -158,7 +180,7 @@ final class IconService {
     private func override(for key: String?, pointSize: CGFloat, scale: CGFloat) -> NSImage? {
         guard let key, let url = overrides[IconOverrideService.normalise(key)] else { return nil }
         let px = pixelSize(pointSize: pointSize, scale: scale)
-        let cacheKey = "override|\(url.path)|\(px)|\(modificationStamp(of: url))" as NSString
+        let cacheKey = "override|\(url.path)|\(px)|\(modificationStamp(of: url, cached: false))" as NSString
         if let cached = cache.object(forKey: cacheKey) { return cached }
 
         guard let source = NSImage(contentsOf: url), source.isValid, source.size.width > 0 else {
@@ -175,10 +197,16 @@ final class IconService {
         max(1, Int((pointSize * scale).rounded()))
     }
 
-    private func modificationStamp(of url: URL) -> Int {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let date = attributes?[.modificationDate] as? Date
-        return Int((date?.timeIntervalSince1970 ?? 0).rounded())
+    private func modificationStamp(of url: URL, cached: Bool = true) -> Int {
+        let path = url.path
+        let now = ProcessInfo.processInfo.systemUptime
+        if cached, let entry = stampCache[path], now - entry.checkedAt < Self.stampTTL {
+            return entry.stamp
+        }
+        var info = stat()
+        let stamp = stat(path, &info) == 0 ? Int(info.st_mtimespec.tv_sec) : 0
+        if cached { stampCache[path] = (stamp, now) }
+        return stamp
     }
 
     /// Rasterise once, at exactly the pixel size we will draw at, so nothing resamples per frame.

@@ -705,10 +705,42 @@ final class WindowService {
     }
 
     private func resolve(_ reference: WindowRef) -> AppWindow? {
+        // Fast path: for windows on the current Space, match directly in `AXWindows` by title
+        // without crawling the app's menu bar (`menuListedWindows`) or off-Space attributes.
+        if !reference.isOffSpace, let direct = resolveOnActiveSpace(reference) {
+            return direct
+        }
         let matches = matchingWindows(for: reference)
         let index = min(reference.duplicateIndex, max(0, matches.count - 1))
         guard matches.indices.contains(index) else { return nil }
         return matches[index]
+    }
+
+    private func resolveOnActiveSpace(_ reference: WindowRef) -> AppWindow? {
+        guard isTrusted else { return nil }
+        let application = AXUIElementCreateApplication(reference.pid)
+        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
+
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
+              let elements = value as? [AXUIElement] else { return nil }
+
+        let fallback = NSRunningApplication(processIdentifier: reference.pid)?.localizedName
+            ?? String(localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
+        var matches: [AXUIElement] = []
+        for element in elements {
+            let rawTitle = string(of: element, kAXTitleAttribute) ?? ""
+            let effectiveTitle = rawTitle.isEmpty ? fallback : rawTitle
+            guard effectiveTitle == reference.title else { continue }
+            if rawTitle.isEmpty {
+                let subrole = string(of: element, kAXSubroleAttribute) ?? ""
+                guard subrole == (kAXStandardWindowSubrole as String) else { continue }
+            }
+            matches.append(element)
+        }
+        let index = min(reference.duplicateIndex, max(0, matches.count - 1))
+        guard matches.indices.contains(index) else { return nil }
+        return describe(matches[index], isOffSpace: false)
     }
 
     /// Re-finds the windows a reference could name. Untitled windows were given the app's name when

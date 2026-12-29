@@ -53,6 +53,8 @@ final class DockBadgeReader {
     /// Frequent enough that a new message badges the bar while the user is still looking at it,
     /// rare enough to disappear into the noise. See the sweep cost above.
     private static let interval: TimeInterval = 2
+    /// Bound synchronous AX IPC into the Dock process so a restart or stall cannot freeze the bar.
+    private static let messagingTimeout: Float = 0.12
 
     /// The Dock's own attribute for the string on a tile. Not in the `kAX…` constants Swift
     /// imports, but long-standing and stable — it is what the Dock's own Accessibility support
@@ -124,6 +126,7 @@ final class DockBadgeReader {
         }
         if let dock, dock.pid == app.processIdentifier { return dock.element }
         let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, DockBadgeReader.messagingTimeout)
         dock = (app.processIdentifier, element)
         return element
     }
@@ -150,6 +153,7 @@ final class DockBadgeReader {
     }
 
     private func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        AXUIElementSetMessagingTimeout(element, DockBadgeReader.messagingTimeout)
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success
         else { return nil }

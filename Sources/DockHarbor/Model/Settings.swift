@@ -536,6 +536,13 @@ struct Settings: Codable, Equatable, Sendable {
     /// match, so its screen-space reservation becomes ours. Off by default: it rewrites the user's
     /// Dock position and size. Has no effect while `autohide` is on — see `applyDockRequest`.
     var reserveScreenSpace: Bool = false
+    /// Uses Accessibility to keep ordinary application windows clear of visible, non-auto-hidden
+    /// bars on every display — including secondary monitors and Splits virtual screens where
+    /// macOS's single system Dock cannot reserve `visibleFrame`.
+    var keepWindowsClearOfBar: Bool = true
+    /// Per-display overrides keyed by stable display identifier (hardware UUID for physical
+    /// displays, or stable virtual name for Splits screens). Works alongside global settings.
+    var displayOverrides: [String: DisplayOverride] = [:]
     var material: BarMaterial = .menu
     var appearance: BarAppearance = .system
     /// Only drawn when `material` is `.custom`.
@@ -595,6 +602,43 @@ struct Settings: Codable, Equatable, Sendable {
     /// Keys a settings file may still hold from an older version, read once to carry them over.
     private enum LegacyKeys: String, CodingKey {
         case onlyMarkAppsWithWindows
+    }
+
+    /// Whether any display filters tasks to windows on that display.
+    var needsPerDisplayWindows: Bool {
+        screenMode == .perDisplay || displayOverrides.values.contains { $0.onlyOwnWindows == true }
+    }
+
+    /// Returns a view of `Settings` with any per-display overrides for `displayKey` applied.
+    func effectiveSettings(for displayKey: String) -> Settings {
+        guard let override = displayOverrides[displayKey] else { return self }
+        var effective = self
+        if let edge = override.edge { effective.edge = edge }
+        if let spanMode = override.spanMode { effective.spanMode = spanMode }
+        if let barSize = override.barSize { effective.barSize = barSize }
+        if let itemStyle = override.itemStyle { effective.itemStyle = itemStyle }
+        if let autohide = override.autohide { effective.autohide = autohide }
+        return effective
+    }
+
+    /// Whether a bar should appear on the given display.
+    func showsBar(on displayKey: String, isMenuBarScreen: Bool) -> Bool {
+        if let explicit = displayOverrides[displayKey]?.showBar { return explicit }
+        return screenMode != .menuBarScreen || isMenuBarScreen
+    }
+
+    /// Whether the bar on `displayKey` should show only tasks whose windows are on that display.
+    func filtersWindows(on displayKey: String) -> Bool {
+        displayOverrides[displayKey]?.onlyOwnWindows ?? (screenMode == .perDisplay)
+    }
+
+    /// Updates or removes a display override, pruning empty entries automatically.
+    mutating func setDisplayOverride(_ override: DisplayOverride?, for displayKey: String) {
+        if let override, !override.isEmpty {
+            displayOverrides[displayKey] = override
+        } else {
+            displayOverrides.removeValue(forKey: displayKey)
+        }
     }
 
     /// A bar that spans the whole edge should meet the screen corners squarely, the way the menu bar
@@ -662,6 +706,8 @@ struct Settings: Codable, Equatable, Sendable {
         screenMode = c.lenient(.screenMode, d.screenMode)
         suppressSystemDock = c.lenient(.suppressSystemDock, d.suppressSystemDock)
         reserveScreenSpace = c.lenient(.reserveScreenSpace, d.reserveScreenSpace)
+        keepWindowsClearOfBar = c.lenient(.keepWindowsClearOfBar, d.keepWindowsClearOfBar)
+        displayOverrides = c.lenient(.displayOverrides, d.displayOverrides)
         material = c.lenient(.material, d.material)
         appearance = c.lenient(.appearance, d.appearance)
         tint = c.lenient(.tint, d.tint)

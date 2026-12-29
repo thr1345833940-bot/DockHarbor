@@ -7,7 +7,7 @@ final class BarWindowController {
     let content = BarContentView()
 
     private(set) var screen: NSScreen
-    private var settings: Settings
+    private(set) var settings: Settings
 
     private let trigger = EdgeTriggerWindow()
     private var isRevealed = true
@@ -42,6 +42,19 @@ final class BarWindowController {
 
     private var isSuppressedByFullScreen: Bool {
         isFullScreen && settings.fullScreenBehavior == .hide
+    }
+
+    /// Obstacle representing this bar when it persistently occupies its screen edge.
+    /// Auto-hidden or full-screen-suppressed bars do not constrain ordinary windows.
+    var barObstacle: DisplayBarObstacle? {
+        guard !effectiveAutohide, !isSuppressedByFullScreen, panel.isVisible,
+              let id = ScreenMetrics.displayID(of: screen) else { return nil }
+        return DisplayBarObstacle(
+            displayID: id,
+            screenBounds: CGDisplayBounds(id),
+            menuBarInset: ScreenMetrics.menuBarInset(for: screen),
+            edge: settings.edge,
+            thickness: settings.totalThickness)
     }
 
     func update(items: [DockItem], settings: Settings, screen: NSScreen, isFullScreen: Bool) {

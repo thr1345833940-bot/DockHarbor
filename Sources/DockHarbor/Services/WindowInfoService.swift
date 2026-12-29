@@ -18,6 +18,9 @@ final class WindowInfoService {
     /// A sheet appeared. Sheets are children of a window rather than entries in the window list, so
     /// the notification is all we ever see of one — hence a callback rather than a derived set.
     var onSheet: ((pid_t) -> Void)?
+    /// A window moved, resized, or appeared — routed to `WindowClearanceService` without forcing
+    /// bar rebuilds during drags.
+    var onWindowGeometryChange: ((pid_t) -> Void)?
     /// Apps the window server says have a window on another Space. Only those pay for the extra AX
     /// round trips that can recover it.
     var offSpacePIDs: (() -> Set<pid_t>)?
@@ -100,7 +103,18 @@ final class WindowInfoService {
         observer.onChange = { [weak self] pid, notification in
             guard let self else { return }
             if notification == kAXSheetCreatedNotification { self.onSheet?(pid) }
+            if notification == kAXWindowCreatedNotification
+                || notification == kAXFocusedWindowChangedNotification
+                || notification == kAXWindowDeminiaturizedNotification {
+                self.onWindowGeometryChange?(pid)
+            }
             self.scheduleRefresh(pid: pid)
+        }
+        observer.onGeometryChange = { [weak self] pid in
+            guard let self else { return }
+            self.onWindowGeometryChange?(pid)
+            // When filtering by display, moving a window to another screen updates which bar shows it.
+            if self.tracksDisplays { self.scheduleRefresh(pid: pid) }
         }
 
         let center = NSWorkspace.shared.notificationCenter

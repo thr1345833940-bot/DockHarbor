@@ -197,7 +197,7 @@
 "Apps Menu" = "应用菜单";
 
 /* PreferencesView.swift:279 */
-"Apps that keep running after their last window closes, and apps that are hidden." = "最后一个窗口关闭后继续运行的应用程序以及隐藏的应用程序。";
+"Apps that keep running after their last window closes." = "关闭最后一个窗口后仍保持运行的应用。";
 
 /* PreferencesView.swift:276 */
 "Apps with no open windows" = "没有打开窗口的应用";
@@ -540,11 +540,11 @@
 
 /* Footer under the choice that removes apps with no open windows from the bar
    PreferencesView.swift:510 */
-"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, and a hidden app stays so it can be brought back. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "Finder、“邮件”等应用关闭最后一个窗口后仍会继续运行，但会暂时从栏中移除，直到再次打开窗口。固定的应用仍保留原位，只会隐藏运行标记；已隐藏的应用也会继续显示，以便你重新打开。当前桌面无法检测其他桌面上的窗口，因此某个应用的窗口都在其他桌面时，它会暂时从栏中移除，切换到该应用后再显示。";
+"Finder, Mail and other apps that keep running after their last window closes leave the bar until they open one again. A pinned app keeps its place and only loses its running indicator, while hidden running apps move to the Hidden Apps menu at the end of the bar. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar until you switch to it." = "访达、邮件等在关闭最后一个窗口后仍继续运行的应用会暂时移出栏，直到再次打开窗口。已固定应用会保留位置并仅移除运行指示器；已隐藏的运行应用会收进栏末尾的“已隐藏的应用”菜单。其他桌面上的窗口无法从当前桌面检测到，因此所有窗口都在其他桌面上的应用在切换过去前会移出栏。";
 
 /* Footer under the choice that leaves apps with no open windows unmarked
    PreferencesView.swift:447 */
-"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again, and so does a hidden app. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder、“邮件”等应用关闭最后一个窗口后仍会继续运行，但在重新打开窗口前不会显示运行标记；已隐藏的应用也一样。当前正在使用的应用始终会标记。当前桌面无法检测其他桌面上的窗口，因此某个应用的窗口都在其他桌面时，它会暂时失去运行标记，切换到该应用后再恢复。";
+"Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "访达、邮件等在关闭最后一个窗口后仍继续运行的应用，会暂时移除运行指示器，直到再次打开窗口。已隐藏的运行应用会收进栏末尾的“已隐藏的应用”菜单。当前正在使用的应用始终会显示标记。其他桌面上的窗口无法从当前桌面检测到，因此所有窗口都在其他桌面上的应用在切换过去前不会显示标记。";
 
 /* Bar length: only as long as its contents
    Settings.swift:26 */
@@ -1362,7 +1362,7 @@
 
 /* Footer under the badges toggle
    PreferencesView.swift:397 */
-"The Trash badges itself with the number of items it holds. macOS gives no app a way to read another app's Dock badge, so anything else comes from a command you supply in badges.json — the file opens with worked examples for Mail and Reminders." = "废纸篓会显示其中项目的数量。macOS 不允许应用读取其他应用在 Dock 上的徽标，因此其他应用的徽标需要通过 badges.json 中配置的命令提供。该文件内附有“邮件”和“提醒事项”的示例。";
+"DockHarbor reads standard Dock badges automatically when Accessibility is granted, and the Trash badges itself with the number of items it holds. Use badges.json to add custom sources or override a badge." = "授予辅助功能权限后，DockHarbor 会自动读取标准程序坞角标；废纸篓也会自动显示其中的项目数量。使用 badges.json 可添加自定义来源或覆盖角标。";
 
 /* Explains what the Favourites source lists
    Settings.swift:49 */
@@ -1636,7 +1636,7 @@
 
 "Space is not reserved while the bar auto-hides." = "栏自动隐藏时不会预留空间。";
 
-"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Reserving space keeps maximised windows clear of the bar when it can cover the Dock." = "DockHarbor 会备份 Dock 设置，并在退出时恢复，崩溃后也会恢复。栏能遮挡系统 Dock 时，预留空间可让最大化窗口避开栏。";
+"Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display." = "你的系统程序坞设置会被备份并在 DockHarbor 退出（含异常退出）后恢复。“防止应用窗口侵入显示栏”适用于全部物理显示器与 Splits 虚拟分屏；“为栏预留屏幕空间”还会让 macOS 在系统程序坞所在屏幕上原生对齐最大化窗口。";
 
 "Add Application Scan Folder" = "添加应用扫描目录";
 
@@ -1698,6 +1698,19 @@
 "Replace Desktop Layout?" = "替换桌面布局？";
 
 
-"Unfiled apps" = "未归档应用";
 
 "Medium Apps" = "中频应用";
+"Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back." = "隐藏后，可通过栏上的应用菜单进入设置：搜索栏旁边的齿轮按钮会打开此窗口，便于随时恢复菜单栏图标。";
+"Approve DockHarbor under System Settings ▸ General ▸ Login Items." = "请在“系统设置 ▸ 通用 ▸ 登录项与扩展”中允许 DockHarbor。";
+"Virtual" = "虚拟分屏";
+"Disconnected" = "未连接";
+"Display" = "显示器";
+"Bar on this display" = "此屏幕的显示栏";
+"Follow Global" = "跟随全局";
+"Windows shown" = "窗口显示范围";
+"Reset This Display" = "重置此屏幕设置";
+"Per-Display Settings" = "分屏幕独立设置";
+"Customize physical displays and Splits virtual screens independently. Any option left on Follow Global uses your main settings, and each screen restores its own profile when connected or split." = "可分别为物理显示器和 Splits 虚拟分屏独立配置显示栏。保持“跟随全局”的选项会继承主设置；各屏幕在重新连接或分屏/合并时会自动恢复各自配置。";
+"Keep windows clear of the bar" = "防止应用窗口侵入显示栏";
+"Automatically keeps standard windows from overlapping visible bars across every physical and virtual display." = "在所有物理显示器和虚拟分屏上自动调整标准窗口，避免其侵入可见的显示栏下方。";
+"Keeping windows clear of the bar needs Accessibility." = "防止窗口侵入显示栏需要辅助功能权限。";

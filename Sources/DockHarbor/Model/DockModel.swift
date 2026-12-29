@@ -188,6 +188,7 @@ final class DockModel {
                 resolved.append((entry, named(entry, DockItem(kind: .app(ref), isPinned: true))))
             case .folder:
                 var item = named(entry, DockItem(kind: .folder(url), isPinned: true))
+                item.isMediumAppsFolder = url.standardizedFileURL.path == persistence.mediumAppsURL.standardizedFileURL.path
                 item.stackSort = entry.stackSort ?? StackSort.defaultOrder(for: url)
                 resolved.append((entry, item))
             case .file:

@@ -277,7 +277,7 @@ struct ContentsPane: View {
                 Picker("Apps with no open windows", selection: $store.settings.windowlessApps) {
                     ForEach(WindowlessApps.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .help("Apps that keep running after their last window closes, and apps that are hidden.")
+                .help("Apps that keep running after their last window closes.")
                 if settings.onlyMarkAppsWithWindows, accessibility != .granted {
                     PermissionPrompt(message: String(
                         localized: "Telling which apps have no windows needs Accessibility.",
@@ -462,9 +462,9 @@ struct ContentsPane: View {
 
     private let badgeNote = String(
         localized: """
-            The Trash badges itself with the number of items it holds. macOS gives no app a way to read \
-            another app's Dock badge, so anything else comes from a command you supply in badges.json — \
-            the file opens with worked examples for Mail and Reminders.
+            DockHarbor reads standard Dock badges automatically when Accessibility is granted, and \
+            the Trash badges itself with the number of items it holds. Use badges.json to add \
+            custom sources or override a badge.
             """,
         comment: "Footer under the badges toggle")
 
@@ -502,9 +502,10 @@ struct ContentsPane: View {
     private let unmarkedNote = String(
         localized: """
             Finder, Mail and other apps that keep running after their last window closes lose \
-            their running indicator until they open one again, and so does a hidden app. The app \
-            you are using is always marked. Windows on another desktop cannot be seen from this \
-            one, so an app whose windows are all elsewhere goes unmarked until you switch to it.
+            their running indicator until they open one again. Hidden running apps move to the \
+            Hidden Apps menu at the end of the bar. The app you are using is always marked. \
+            Windows on another desktop cannot be seen from this one, so an app whose windows are \
+            all elsewhere goes unmarked until you switch to it.
             """,
         comment: "Footer under the choice that leaves apps with no open windows unmarked")
 
@@ -512,9 +513,9 @@ struct ContentsPane: View {
         localized: """
             Finder, Mail and other apps that keep running after their last window closes leave the \
             bar until they open one again. A pinned app keeps its place and only loses its running \
-            indicator, and a hidden app stays so it can be brought back. Windows on another desktop \
-            cannot be seen from this one, so an app whose windows are all elsewhere leaves the bar \
-            until you switch to it.
+            indicator, while hidden running apps move to the Hidden Apps menu at the end of the \
+            bar. Windows on another desktop cannot be seen from this one, so an app whose windows \
+            are all elsewhere leaves the bar until you switch to it.
             """,
         comment: "Footer under the choice that removes apps with no open windows from the bar")
 
@@ -541,6 +542,8 @@ struct BehaviourPane: View {
     @State private var systemShortcuts: Set<KeyCombination> = []
     /// Why the key just pressed at a recorder was refused. Only while that recorder is listening.
     @State private var refusals: [HotKeyRole: HotKeyProblem] = [:]
+    @State private var connectedDisplays = ScreenMetrics.connectedDisplays()
+    @State private var selectedDisplayKey = ""
 
     private var settings: Settings { store.settings }
 
@@ -660,6 +663,8 @@ struct BehaviourPane: View {
                     settings.sortOrder != .manual ? sortOrderNote : nil)
             }
 
+            perDisplaySection
+
             Section {
                 Picker("In full screen", selection: $store.settings.fullScreenBehavior) {
                     ForEach(FullScreenBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -686,8 +691,126 @@ struct BehaviourPane: View {
             accessibility = PermissionsService.accessibilityStatus
             screenRecording = PermissionsService.screenRecordingStatus
             systemShortcuts = SystemShortcuts.enabled()
+            refreshDisplays()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            refreshDisplays()
         }
     }
+
+    private var displayChoices: [(key: String, label: String, name: String)] {
+        var list = connectedDisplays.map { (key: $0.key, label: $0.summaryLabel, name: $0.name) }
+        let liveKeys = Set(list.map(\.key))
+        let disconnected = String(localized: "Disconnected", comment: "Tag for a saved display not currently connected")
+        for key in settings.displayOverrides.keys.sorted() where !liveKeys.contains(key) {
+            let name = settings.displayOverrides[key]?.displayName ?? key
+            let label = "\(name) (\(disconnected))"
+            list.append((key: key, label: label, name: name))
+        }
+        return list
+    }
+
+    private func refreshDisplays() {
+        connectedDisplays = ScreenMetrics.connectedDisplays()
+        let keys = displayChoices.map(\.key)
+        if !keys.contains(selectedDisplayKey) {
+            selectedDisplayKey = keys.first ?? ""
+        }
+    }
+
+    private func displayBinding<Value>(
+        for key: String, displayName: String,
+        _ keyPath: WritableKeyPath<DisplayOverride, Value?>
+    ) -> Binding<Value?> {
+        Binding(
+            get: { store.settings.displayOverrides[key]?[keyPath: keyPath] },
+            set: { newValue in
+                var entry = store.settings.displayOverrides[key] ?? DisplayOverride(displayName: displayName)
+                entry.displayName = displayName
+                entry[keyPath: keyPath] = newValue
+                store.settings.setDisplayOverride(entry, for: key)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var perDisplaySection: some View {
+        let choices = displayChoices
+        if !choices.isEmpty {
+            let activeKey = choices.contains(where: { $0.key == selectedDisplayKey })
+                ? selectedDisplayKey : choices[0].key
+            let activeName = choices.first(where: { $0.key == activeKey })?.name ?? activeKey
+            let currentOverride = settings.displayOverrides[activeKey]
+            let barDisabled = currentOverride?.showBar == false
+            let effectiveEdge = currentOverride?.edge ?? settings.edge
+
+            Section {
+                Picker("Display", selection: Binding(
+                    get: { activeKey },
+                    set: { selectedDisplayKey = $0 }
+                )) {
+                    ForEach(choices, id: \.key) { choice in
+                        Text(verbatim: choice.label).tag(choice.key)
+                    }
+                }
+
+                Picker("Bar on this display", selection: displayBinding(for: activeKey, displayName: activeName, \.showBar)) {
+                    Text("Follow Global").tag(Bool?.none)
+                    Text("Show").tag(Bool?.some(true))
+                    Text("Hide").tag(Bool?.some(false))
+                }
+
+                if !barDisabled {
+                    Picker("Position", selection: displayBinding(for: activeKey, displayName: activeName, \.edge)) {
+                        Text("Follow Global").tag(BarEdge?.none)
+                        ForEach(BarEdge.allCases, id: \.self) { Text($0.title).tag(BarEdge?.some($0)) }
+                    }
+                    Picker("Size", selection: displayBinding(for: activeKey, displayName: activeName, \.spanMode)) {
+                        Text("Follow Global").tag(SpanMode?.none)
+                        ForEach(SpanMode.allCases, id: \.self) { Text($0.title).tag(SpanMode?.some($0)) }
+                    }
+                    Picker("Scale", selection: displayBinding(for: activeKey, displayName: activeName, \.barSize)) {
+                        Text("Follow Global").tag(BarSize?.none)
+                        ForEach(BarSize.allCases, id: \.self) { Text($0.title).tag(BarSize?.some($0)) }
+                    }
+                    Picker("Items", selection: displayBinding(for: activeKey, displayName: activeName, \.itemStyle)) {
+                        Text("Follow Global").tag(BarItemStyle?.none)
+                        ForEach(BarItemStyle.allCases, id: \.self) { Text($0.title).tag(BarItemStyle?.some($0)) }
+                    }
+                    .disabled(effectiveEdge.isVertical)
+                    Picker("Auto-Hide", selection: displayBinding(for: activeKey, displayName: activeName, \.autohide)) {
+                        Text("Follow Global").tag(Bool?.none)
+                        Text("Off").tag(Bool?.some(false))
+                        Text("On").tag(Bool?.some(true))
+                    }
+                    Picker("Windows shown", selection: displayBinding(for: activeKey, displayName: activeName, \.onlyOwnWindows)) {
+                        Text("Follow Global").tag(Bool?.none)
+                        Text("All Displays").tag(Bool?.some(false))
+                        Text("Each Display's Own Windows").tag(Bool?.some(true))
+                    }
+                }
+
+                if currentOverride != nil {
+                    Button("Reset This Display") {
+                        store.settings.setDisplayOverride(nil, for: activeKey)
+                        refreshDisplays()
+                    }
+                }
+            } header: {
+                Text("Per-Display Settings")
+            } footer: {
+                FooterText(perDisplayOverridesNote)
+            }
+        }
+    }
+
+    private let perDisplayOverridesNote = String(
+        localized: """
+            Customize physical displays and Splits virtual screens independently. Any option left on \
+            Follow Global uses your main settings, and each screen restores its own profile when \
+            connected or split.
+            """,
+        comment: "Footer under per-display overrides in Behaviour preferences")
 
     private var hotKeyReview: HotKeyReview {
         HotKeyReview(
@@ -842,6 +965,7 @@ struct SystemDockPane: View {
     @Bindable var store: SettingsStore
     weak var actions: (any PreferencesActions)?
     @State private var displayCount = NSScreen.screens.count
+    @State private var accessibility = PermissionsService.accessibilityStatus
 
     private var settings: Settings { store.settings }
 
@@ -855,6 +979,17 @@ struct SystemDockPane: View {
         Form {
             Section {
                 Toggle("Hide the system Dock while DockHarbor runs", isOn: $store.settings.suppressSystemDock)
+                Toggle("Keep windows clear of the bar", isOn: $store.settings.keepWindowsClearOfBar)
+                    .help("Automatically keeps standard windows from overlapping visible bars across every physical and virtual display.")
+                if settings.keepWindowsClearOfBar, accessibility != .granted {
+                    PermissionPrompt(message: String(
+                        localized: "Keeping windows clear of the bar needs Accessibility.",
+                        comment: "Why keeping windows clear of the bar needs a permission that isn't granted")
+                    ) {
+                        actions?.requestAccessibility()
+                        accessibility = PermissionsService.accessibilityStatus
+                    }
+                }
                 Toggle("Reserve screen space for the bar", isOn: $store.settings.reserveScreenSpace)
                     .disabled(!settings.suppressSystemDock)
                     .help(settings.suppressSystemDock
@@ -878,12 +1013,16 @@ struct SystemDockPane: View {
                 Button("Restore the System Dock Now") { actions?.restoreSystemDock() }
             } footer: {
                 FooterText(String(
-                    localized: "Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Reserving space keeps maximised windows clear of the bar when it can cover the Dock.",
+                    localized: "Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display.",
                     comment: "System Dock preferences footer"))
 
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            accessibility = PermissionsService.accessibilityStatus
+            displayCount = NSScreen.screens.count
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displayCount = NSScreen.screens.count
         }
@@ -1013,12 +1152,16 @@ struct GeneralPane: View {
         }
     }
 
-    private let statusItemNote = """
-        Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens \
-        this window, so you can bring the icon back.
-        """
+    private let statusItemNote = String(
+        localized: """
+            Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens \
+            this window, so you can bring the icon back.
+            """,
+        comment: "Footer under the Show the menu bar icon toggle")
 
-    private let loginApprovalNote = "Approve DockHarbor under System Settings ▸ General ▸ Login Items."
+    private let loginApprovalNote = String(
+        localized: "Approve DockHarbor under System Settings ▸ General ▸ Login Items.",
+        comment: "Footer shown when macOS requires approval for the login item")
 
     private var waitingNote: String? {
         updates.waitingVersion.map {

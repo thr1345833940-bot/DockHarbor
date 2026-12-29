@@ -10,10 +10,14 @@ final class ScreenCoordinator {
     var settings: Settings
     var items: [DockItem] = []
     var fullScreenDisplays: Set<CGDirectDisplayID> = []
+    /// Fired whenever the set of persistently visible bar obstacles changes (screen topology,
+    /// per-display visibility/edge/thickness, autohide, or full-screen state).
+    var onObstaclesChange: (() -> Void)?
     /// What the bars are currently annotating their cells with, if anything.
     private(set) var overlay: BarOverlay?
     private(set) var activity: [pid_t: ActivitySample] = [:]
     private(set) var progress: [String: ProgressReport] = [:]
+    private var lastObstacles: [CGDirectDisplayID: DisplayBarObstacle] = [:]
 
     init(settings: Settings, delegate: BarContentViewDelegate) {
         self.settings = settings
@@ -31,39 +35,77 @@ final class ScreenCoordinator {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Screens are keyed by display ID rather than array position so a bar survives a monitor being
-    /// unplugged and plugged back in.
-    private var targetScreens: [NSScreen] {
-        switch settings.screenMode {
-        case .allScreens, .perDisplay: NSScreen.screens
-        case .menuBarScreen: [ScreenMetrics.menuBarScreen].compactMap { $0 }
+    /// Screens that should currently host a bar, together with their stable display keys.
+    private var targetScreens: [(screen: NSScreen, id: CGDirectDisplayID, key: String)] {
+        let screens = NSScreen.screens
+        let menuBarID = ScreenMetrics.menuBarScreen.flatMap(ScreenMetrics.displayID(of:))
+        return screens.compactMap { screen in
+            guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
+            let key = ScreenMetrics.displayKey(of: screen, among: screens)
+            guard settings.showsBar(on: key, isMenuBarScreen: id == menuBarID) else { return nil }
+            return (screen, id, key)
         }
     }
 
-    /// What one display's bar shows. Every mode but `.perDisplay` mirrors the same strip everywhere,
-    /// which is also what `.perDisplay` degrades to when no window can be placed — see
-    /// `BarComposition.onDisplay`.
-    private func items(for display: CGDirectDisplayID) -> [DockItem] {
-        guard settings.screenMode == .perDisplay else { return items }
+    /// What one display's bar shows. Every display either mirrors the strip or filters tasks to
+    /// windows on that display, depending on global `screenMode` and any per-display override.
+    private func items(for display: CGDirectDisplayID, key: String) -> [DockItem] {
+        guard settings.filtersWindows(on: key) else { return items }
         return BarComposition.onDisplay(items, display)
+    }
+
+    /// Persistently visible (non-auto-hidden, non-full-screen-suppressed) bars by display ID.
+    var barObstacles: [CGDirectDisplayID: DisplayBarObstacle] {
+        var result: [CGDirectDisplayID: DisplayBarObstacle] = [:]
+        for (id, controller) in controllers {
+            if let obstacle = controller.barObstacle { result[id] = obstacle }
+        }
+        return result
+    }
+
+    /// Effective edge for the bar hosting `window`, falling back to global `settings.edge`.
+    func edge(for window: NSWindow?) -> BarEdge {
+        guard let window,
+              let controller = controllers.values.first(where: { $0.panel === window }) else {
+            return settings.edge
+        }
+        return controller.settings.edge
+    }
+
+    /// Effective settings for the bar on the menu-bar display, if one is currently shown.
+    var menuBarDisplaySettings: Settings? {
+        guard let screen = ScreenMetrics.menuBarScreen,
+              let id = ScreenMetrics.displayID(of: screen) else { return nil }
+        return controllers[id]?.settings
+    }
+
+    /// Whether every currently visible bar shares the same edge and thickness (required for
+    /// system Dock parking to stay cleanly hidden underneath).
+    var hasUniformVisibleBars: Bool {
+        let active = controllers.values.map(\.settings)
+        guard let first = active.first else { return false }
+        return active.allSatisfy {
+            $0.edge == first.edge && abs($0.totalThickness - first.totalThickness) < 0.5
+        }
     }
 
     func sync() {
         guard let delegate else { return }
         var seen: Set<CGDirectDisplayID> = []
 
-        for screen in targetScreens {
-            guard let id = ScreenMetrics.displayID(of: screen) else { continue }
+        for target in targetScreens {
+            let id = target.id
+            let effective = settings.effectiveSettings(for: target.key)
             seen.insert(id)
             let controller = controllers[id] ?? {
-                let new = BarWindowController(screen: screen, settings: settings, delegate: delegate)
+                let new = BarWindowController(screen: target.screen, settings: effective, delegate: delegate)
                 controllers[id] = new
                 return new
             }()
             controller.update(
-                items: items(for: id),
-                settings: settings,
-                screen: screen,
+                items: items(for: id, key: target.key),
+                settings: effective,
+                screen: target.screen,
                 isFullScreen: fullScreenDisplays.contains(id)
             )
             // Also here, not only in `setOverlay`: a display plugged in while the modifiers are
@@ -76,6 +118,12 @@ final class ScreenCoordinator {
         for (id, controller) in controllers where !seen.contains(id) {
             controller.close()
             controllers.removeValue(forKey: id)
+        }
+
+        let nextObstacles = barObstacles
+        if nextObstacles != lastObstacles {
+            lastObstacles = nextObstacles
+            onObstaclesChange?()
         }
     }
 
@@ -113,10 +161,10 @@ final class ScreenCoordinator {
     /// Where the Apps Menu should open from when a key asked for it rather than a click.
     ///
     /// A hidden bar is revealed first, so the panel does not appear to hang off nothing.
-    func appsMenuAnchor() -> (anchor: NSRect, screen: NSScreen, bar: BarContentView)? {
+    func appsMenuAnchor() -> (anchor: NSRect, edge: BarEdge, screen: NSScreen, bar: BarContentView)? {
         guard let controller = barsByPreference().first else { return nil }
         controller.reveal()
-        return (controller.appsMenuAnchor, controller.screen, controller.content)
+        return (controller.appsMenuAnchor, controller.settings.edge, controller.screen, controller.content)
     }
 
     /// Every bar, the one a key should act on first: the bar under the pointer, because with several

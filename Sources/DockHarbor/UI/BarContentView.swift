@@ -455,8 +455,8 @@ final class BarContentView: NSView {
         case .overflow:
             IconService.shared.overflowIcon(
                 pointSize: metrics.iconSize, scale: scale, name: item.displayName)
-        case .folder where item.isMediumAppsFolder:
-            IconService.shared.mediumAppsIcon(pointSize: metrics.iconSize, scale: scale)
+        case .folder(let url) where item.isMediumAppsFolder:
+            IconService.shared.mediumAppsIcon(folder: url, pointSize: metrics.iconSize, scale: scale)
         case .separator:
             nil
         default:

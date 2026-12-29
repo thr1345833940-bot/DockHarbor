@@ -42,7 +42,7 @@ enum PreferencesPane: CaseIterable {
         case .appearance: NSSize(width: 520, height: 640)
         case .contents: NSSize(width: 520, height: 600)
         case .behaviour: NSSize(width: 520, height: 640)
-        case .systemDock: NSSize(width: 520, height: 210)
+        case .systemDock: NSSize(width: 520, height: 300)
         case .general: NSSize(width: 520, height: 700)
         }
     }

@@ -1,34 +1,88 @@
-# DockHarbor
+<p align="center">
+  <img src="docs/assets/icon.png" width="96" height="96" alt="DockHarbor icon">
+</p>
 
-A native-style macOS Dock replacement for launching apps, switching windows and organizing your workspace. Supports macOS 15 and later.
+<h1 align="center">DockHarbor</h1>
 
-**Project site (local preview):** [English](docs/index.html) · [简体中文](docs/zh-Hans/index.html) · [繁體中文](docs/zh-Hant/index.html) · [日本語](docs/ja/index.html) · [한국어](docs/ko/index.html) · [Español](docs/es/index.html).
+<p align="center">
+  <strong>A native-style open-source macOS Dock replacement for launching apps, switching windows, and organizing multi-display workspaces.</strong>
+</p>
+
+<p align="center">
+  macOS 15+ · Swift 6 · MIT License · 6 Languages
+</p>
+
+<p align="center">
+  <strong>Project Homepage:</strong>
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/">English</a> ·
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/zh-Hans/">简体中文</a> ·
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/zh-Hant/">繁體中文</a> ·
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/ja/">日本語</a> ·
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/ko/">한국어</a> ·
+  <a href="https://thr1345833940-bot.github.io/DockHarbor/es/">Español</a>
+</p>
+
+---
 
 ## Features
 
-- Fixed shortcuts separated from running windows with titles.
-- Hidden running apps, a compact occasional-use app folder, and a customizable app launcher.
-- Dynamic 1×1, 2×2 and 3×2 launcher folders, sorting, search and app management.
-- Multi-display behavior, full-screen hover and native macOS appearance.
-- English, Simplified and Traditional Chinese, Japanese, Korean and Spanish.
+- **Pinned shortcuts & titled running windows** — Keep pinned launchers separated from running window buttons with titles, switch or minimize windows with a single click, organize occasional-use apps in a dedicated Medium Apps folder, and tuck hidden running apps (`⌘H`) cleanly into the trailing **Hidden Apps** menu.
+- **Automatic Launcher Desktop & dynamic folders** — Automatically gathers installed applications into a customizable desktop grid while preserving your order and folders. Group apps into `1×1`, `2×2`, or `3×2` folders with direct-launch slots, smooth gap-tolerant drag-and-drop with live insertion markers, non-destructive folder deletion, layout import/export, and fast search (including pinyin & initials).
+- **Per-display settings (physical & Splits virtual screens)** — Configure every physical monitor and [Splits](https://github.com/thr1345833940-bot/Splits) virtual screen independently: show or hide the bar per display, or override edge, span mode, scale, icon/label style, auto-hide, and per-display window filtering. Profiles automatically restore as monitors connect, disconnect, split, or merge.
+- **Cross-display window clearance** — Automatically keeps standard application windows from intruding underneath visible, non-auto-hidden bars across every physical monitor and Splits virtual display (with drag, full-screen, and cross-display straddling protection), alongside optional macOS system Dock space reservation.
+- **Native macOS craft & full localization** — Built in AppKit and SwiftUI with system appearance and custom materials, multi-row layout, keyboard navigation, global shortcuts, Shortcuts / App Intents, and 6 built-in languages (English, Simplified Chinese, Traditional Chinese, Japanese, Korean, and Spanish).
+- **Safe system Dock backup & recovery** — Backs up your original `com.apple.dock` preferences before suppressing the system Dock and restores them automatically on quit or crash recovery, plus an always-available CLI rescue path (`make restore-dock`).
 
-## Build and try
+## Build and Try
 
-Install Xcode and select its developer tools. From the repository root:
+Requires **macOS 15 or later** and **Xcode** (with developer tools selected). From the repository root:
 
 ```sh
+# 1. Run the test suite
 make test
+
+# 2. (Optional, recommended for local dev) Create one persistent local signing identity
+#    so macOS preserves Accessibility / Automation grants across rebuilds
+Scripts/setup-local-signing.sh
+
+# 3. Build the signed release app bundle
 Scripts/build-app.sh release
 ```
 
-The build prints the app bundle path. Open it using Finder. Quit any other Dock replacement before starting DockHarbor. Grant Accessibility in System Settings if you use window controls; other permissions are optional and described in the settings.
+The build prints the path to `DockHarbor.app`. Copy it to `~/Applications` or `/Applications` and launch it via Finder or `open`. Quit any other Dock replacement before starting DockHarbor.
 
-For repeated local development, initialize one persistent local signing identity with `Scripts/setup-local-signing.sh` before building. DockHarbor has its own bundle identifier and may need its own initial macOS permission grants. For distribution, `Scripts/package.sh` requires a Developer ID; notarization requires independent Apple credentials.
+> **Distribution packaging:** `Scripts/package.sh` requires your own Apple Developer ID (`SIGN_IDENTITY`) and notarization credentials (`NOTARY_PROFILE` or `NOTARY_KEY`). Keep signing certificates and Sparkle update keys outside the repository.
 
-The system Dock can be restored via DockHarbor settings or `make restore-dock`. Local preview of the website: `make docs` (port 4321).
+### Restoring the System Dock
 
-## License and origins
+Restore the macOS Dock at any time from **Settings ▸ System Dock ▸ Restore the System Dock Now**, or from a terminal without launching the UI:
 
-MIT. DockHarbor is an independent derivative of Eskele by Hossain Alhaidari. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and the [historical upstream architecture](ARCHITECTURE.md) for provenance.
+```sh
+make restore-dock
+```
 
-The initial release is being prepared for review. The repository and public download are not yet available.
+### Local Preview of the Multilingual Site
+
+The static 6-language project site lives in `docs/`:
+
+```sh
+make docs
+# Opens on http://localhost:4321
+```
+
+## Permissions and Privacy
+
+DockHarbor has no analytics, telemetry, or network calls except optional Sparkle update checks when explicitly configured with a feed and public key. All macOS permissions are optional:
+
+| Permission | Used For |
+| --- | --- |
+| **Accessibility** | Window listing/switching, per-display window filtering, cross-display window clearance, standard Dock badges, and right-⌘ launcher tap |
+| **Screen Recording** | Live window thumbnails on hover |
+| **Automation** | Asking Finder to empty the Trash, and reading playback progress from supported media players |
+| **Full Disk Access** | Reading macOS Dock recent-document lists for closed apps and exact Trash item counts |
+
+## License and Origins
+
+Licensed under the [MIT License](LICENSE).
+
+DockHarbor is an independent derivative of [Eskele](https://github.com/hossainalhaidari/eskele) by Hossain Alhaidari (commit `30da2c4`). It also adapts the application directory monitor from [OpenLaunchpad](https://github.com/voncoding/OpenLaunchpad) and bundles [Sparkle](https://github.com/sparkle-project/Sparkle) under MIT. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [ThirdParty/OpenLaunchpad-LICENSE.txt](ThirdParty/OpenLaunchpad-LICENSE.txt), and [ARCHITECTURE.md](ARCHITECTURE.md) for full provenance and notices.

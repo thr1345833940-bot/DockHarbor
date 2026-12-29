@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let services = ServicesProvider()
     private var fullScreen: FullScreenMonitor!
     private var windowInfo: WindowInfoService!
+    private let windowClearance = WindowClearanceService()
     private let spaceWindows = SpaceWindowService()
     private let accessoryApps = AccessoryAppsService()
     private let updates = UpdateService()
@@ -141,6 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.fullScreen.setSweepDisplays(self.windowInfo.fullScreenDisplays)
         }
         windowInfo.onSheet = { [weak self] pid in self?.attention.noteSheet(pid: pid) }
+        windowInfo.onWindowGeometryChange = { [weak self] pid in
+            self?.windowClearance.noteGeometryChange(pid: pid)
+        }
         windowInfo.offSpacePIDs = { [weak self] in Set(self?.spaceWindows.countsByPID.keys ?? [:].keys) }
         windowInfo.accessoryPIDs = { [weak self] in self?.accessoryApps.pids ?? [] }
         accessoryApps.hasMinimisedWindow = { [weak self] pid in
@@ -168,13 +172,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.raiseWindow = { [weak self] reference in self?.windows.raiseWindow(reference) ?? false }
         model.toggleWindow = { [weak self] reference in
             guard let self, self.windows.toggleWindow(reference) else { return false }
-            self.windowInfo.refresh(pids: [reference.pid])
+            let pid = reference.pid
+            // Refresh asynchronously so the click finishes immediately instead of blocking on a
+            // second synchronous AX sweep on the main thread.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.windowInfo.refresh(pids: [pid])
+            }
             return true
         }
         model.closeWindow = { [weak self] reference in self?.windows.closeWindow(reference) ?? false }
         model.hasWindowInformation = { [weak self] in self?.windows.isTrusted ?? false }
 
         coordinator = ScreenCoordinator(settings: settings, delegate: self)
+        coordinator.onObstaclesChange = { [weak self] in
+            guard let self else { return }
+            self.windowClearance.obstacles = self.coordinator.barObstacles
+            self.applyDockRequest()
+        }
         // After the coordinator, not before: this is the one callback that reaches it directly.
         progressService.onChange = { [weak self] in
             guard let self else { return }
@@ -212,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyWindowTracking()
         applyProgressTracking()
         applyAccessoryTracking()
+        applyWindowClearance()
         refresh()
         updates.start()
 
@@ -316,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileProgress.stop()
         spaceWindows.stop()
         accessoryApps.stop()
+        windowClearance.stop()
         windowInfo.stopObserving()
         hotKey.unregisterAll()
         modifiers.setChords([:])
@@ -339,6 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.items = model.items
         coordinator.fullScreenDisplays = fullScreen.fullScreenDisplays
         coordinator.sync()
+        windowClearance.obstacles = coordinator.barObstacles
     }
 
     private func apply(_ newSettings: Settings) {
@@ -358,6 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyWindowTracking()
         applyProgressTracking()
         applyBadgeTracking()
+        applyWindowClearance()
         refresh()
     }
 
@@ -405,12 +423,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Read before the launcher opens: taking the keyboard from the bar is what makes the bar
         // forget where it came from.
         let returnTo = coordinator.keyboardReturnApp ?? fallback
-        guard let (anchor, screen, bar) = coordinator.appsMenuAnchor() else { return }
+        guard let (anchor, edge, screen, bar) = coordinator.appsMenuAnchor() else { return }
         // Held open exactly as a click holds it: an auto-hiding bar must not slide away underneath
         // the panel it is anchored to while the user is still typing into it.
         bar.beginInteraction()
         let opened = launcher.toggle(
-            anchor: anchor, edge: settings.edge, screen: screen, returningTo: returnTo,
+            anchor: anchor, edge: edge, screen: screen, returningTo: returnTo,
             onDismiss: { [weak bar] in bar?.endInteraction() })
         if !opened { bar.endInteraction() }
     }
@@ -462,7 +480,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// read per window to find out. Setting it re-sweeps, so it is applied alongside the other
     /// settings rather than from `refresh`, which also runs on every window change.
     private func applyWindowTracking() {
-        windowInfo.tracksDisplays = settings.screenMode == .perDisplay
+        windowInfo.tracksDisplays = settings.needsPerDisplayWindows
+    }
+
+    private func applyWindowClearance() {
+        windowClearance.isEnabled = settings.keepWindowsClearOfBar
+        windowClearance.obstacles = coordinator?.barObstacles ?? [:]
     }
 
     /// Menu-bar apps are scanned for, and admitted to the bar, only while the feature is on.
@@ -484,6 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// covers it, and a bar that slides away has no business holding space open anyway — the system
     /// Dock gives its space back when it auto-hides, too.
     private func applyDockRequest() {
+        let primary = coordinator?.menuBarDisplaySettings ?? settings
         let visibleFullScreen: Bool
         if settings.screenMode == .menuBarScreen {
             let mainID = ScreenMetrics.menuBarScreen.flatMap { ScreenMetrics.displayID(of: $0) }
@@ -491,15 +515,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             visibleFullScreen = !fullScreen.fullScreenDisplays.isEmpty
         }
-        let barMayHide = settings.autohide || (visibleFullScreen && settings.fullScreenBehavior != .show)
+        let barMayHide = primary.autohide || (visibleFullScreen && primary.fullScreenBehavior != .show)
+        let uniformCoverage = coordinator.map { $0.menuBarDisplaySettings != nil && $0.hasUniformVisibleBars } ?? true
         let limitation = DockReservationPolicy.limitation(
             screenMode: settings.screenMode, displayCount: NSScreen.screens.count,
-            thickness: settings.totalThickness, barMayHide: barMayHide)
+            thickness: primary.totalThickness, barMayHide: barMayHide)
         systemDock.apply(SystemDockController.Request(
             enabled: settings.suppressSystemDock,
-            reserveSpace: settings.reserveScreenSpace && limitation == nil,
-            edge: settings.edge,
-            thickness: settings.totalThickness
+            reserveSpace: settings.reserveScreenSpace && limitation == nil && uniformCoverage,
+            edge: primary.edge,
+            thickness: primary.totalThickness
         ))
     }
 
@@ -559,11 +584,12 @@ extension AppDelegate: BarContentViewDelegate {
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.minimumWidth = 220
+            let scale = view.window?.backingScaleFactor ?? 2
             for hidden in model.overflowItems {
                 let entry = action(hidden.displayName, hidden, #selector(openHiddenItem(_:)))
                 entry.image = hidden.url.map {
                     IconService.shared.icon(
-                        for: $0, key: hidden.iconOverrideKey, pointSize: 22, scale: 2)
+                        for: $0, key: hidden.iconOverrideKey, pointSize: 22, scale: scale)
                 }
                 menu.addItem(entry)
             }
@@ -577,7 +603,7 @@ extension AppDelegate: BarContentViewDelegate {
         _ view: BarContentView, showLauncherAt anchor: NSRect, onDismiss: @escaping () -> Void
     ) -> Bool {
         launcher.toggle(
-            anchor: anchor, edge: settings.edge, screen: view.window?.screen,
+            anchor: anchor, edge: coordinator.edge(for: view.window), screen: view.window?.screen,
             returningTo: coordinator.keyboardReturnApp, onDismiss: onDismiss)
     }
 
@@ -648,7 +674,7 @@ extension AppDelegate: BarContentViewDelegate {
     /// Dropping before a cell means dropping before that same cell in the strip; past the last one
     /// means the end, which is where the unfiltered trailing group already is.
     private func modelIndex(of index: Int, on view: BarContentView) -> Int {
-        guard settings.screenMode == .perDisplay, view.items.count != model.items.count else {
+        guard view.items.count != model.items.count else {
             return index
         }
         guard index < view.items.count else { return model.items.count }

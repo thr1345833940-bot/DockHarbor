@@ -1,0 +1,84 @@
+import CoreGraphics
+import Testing
+@testable import DockHarbor
+
+@Suite struct WindowClearanceTests {
+    private let splits1 = CGRect(x: 2424, y: 0, width: 1146, height: 1440)
+    private let splits2 = CGRect(x: 3570, y: 0, width: 1526, height: 1440)
+    private let splits3 = CGRect(x: 5096, y: 0, width: 768, height: 1440)
+
+    @Test func maximizedWindowOnSplitsScreenShrinksAboveBottomBarWithoutMovingIntoMenuBar() {
+        // Simulates a secondary/Splits screen where visibleFrame reported 0 menuBarInset while
+        // the window actually starts at y=25 below the menu bar and extends all the way to 1440.
+        let obstacle = DisplayBarObstacle(
+            displayID: 21, screenBounds: splits1, menuBarInset: 0, edge: .bottom, thickness: 32)
+        let window = CGRect(x: 2424, y: 25, width: 1146, height: 1415)
+
+        let adjusted = WindowClearance.adjustedFrame(
+            window: window, obstacle: obstacle, allScreens: [splits1, splits2, splits3], canResize: true)
+        #expect(adjusted == CGRect(x: 2424, y: 25, width: 1146, height: 1383))
+    }
+
+    @Test func smallerWindowDraggedUnderBottomBarShiftsUpPreservingHeight() {
+        let obstacle = DisplayBarObstacle(
+            displayID: 22, screenBounds: splits2, menuBarInset: 25, edge: .bottom, thickness: 32)
+        let window = CGRect(x: 3700, y: 920, width: 800, height: 520) // maxY = 1440 > 1408
+
+        let adjusted = WindowClearance.adjustedFrame(
+            window: window, obstacle: obstacle, allScreens: [splits1, splits2, splits3], canResize: true)
+        #expect(adjusted == CGRect(x: 3700, y: 888, width: 800, height: 520))
+    }
+
+    @Test func nonResizableWindowShiftsInsteadOfResizing() {
+        let obstacle = DisplayBarObstacle(
+            displayID: 22, screenBounds: splits2, menuBarInset: 25, edge: .bottom, thickness: 32)
+        let window = CGRect(x: 3700, y: 840, width: 500, height: 600)
+
+        let adjusted = WindowClearance.adjustedFrame(
+            window: window, obstacle: obstacle, allScreens: [splits1, splits2, splits3], canResize: false)
+        #expect(adjusted == CGRect(x: 3700, y: 808, width: 500, height: 600))
+    }
+
+    @Test func leftAndRightBarsClampIntrudingWindows() {
+        let leftBar = DisplayBarObstacle(
+            displayID: 21, screenBounds: splits1, menuBarInset: 25, edge: .left, thickness: 48)
+        let leftWindow = CGRect(x: 2424, y: 25, width: 1146, height: 1415)
+        let leftAdjusted = WindowClearance.adjustedFrame(
+            window: leftWindow, obstacle: leftBar, allScreens: [splits1], canResize: true)
+        #expect(leftAdjusted == CGRect(x: 2472, y: 25, width: 1098, height: 1415))
+
+        let rightBar = DisplayBarObstacle(
+            displayID: 23, screenBounds: splits3, menuBarInset: 25, edge: .right, thickness: 48)
+        let rightWindow = CGRect(x: 5096, y: 25, width: 768, height: 1415)
+        let rightAdjusted = WindowClearance.adjustedFrame(
+            window: rightWindow, obstacle: rightBar, allScreens: [splits3], canResize: true)
+        #expect(rightAdjusted == CGRect(x: 5096, y: 25, width: 720, height: 1415))
+    }
+
+    @Test func windowStraddlingStackedDisplaysIsNotClamped() {
+        let top = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let bottom = CGRect(x: 0, y: 900, width: 1440, height: 900)
+        let obstacle = DisplayBarObstacle(
+            displayID: 1, screenBounds: top, menuBarInset: 25, edge: .bottom, thickness: 32)
+        // Intentionally spans from top screen down onto bottom screen.
+        let straddling = CGRect(x: 200, y: 500, width: 600, height: 600)
+
+        let adjusted = WindowClearance.adjustedFrame(
+            window: straddling, obstacle: obstacle, allScreens: [top, bottom], canResize: true)
+        #expect(adjusted == nil)
+    }
+
+    @Test func clearWindowNeedsNoAdjustment() {
+        let obstacle = DisplayBarObstacle(
+            displayID: 22, screenBounds: splits2, menuBarInset: 25, edge: .bottom, thickness: 32)
+        let clear = CGRect(x: 3570, y: 25, width: 1526, height: 1383)
+        #expect(WindowClearance.adjustedFrame(
+            window: clear, obstacle: obstacle, allScreens: [splits1, splits2, splits3], canResize: true) == nil)
+    }
+
+    @Test func owningDisplayPicksLargestOverlapAcrossSplits() {
+        let all = [splits1, splits2, splits3]
+        let onMiddle = CGRect(x: 3500, y: 100, width: 900, height: 800)
+        #expect(WindowClearance.owningDisplay(for: onMiddle, screens: all) == 1)
+    }
+}

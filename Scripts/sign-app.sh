@@ -23,6 +23,6 @@ APP_REQUIREMENT=()
 if [[ -n "${DOCKHARBOR_DESIGNATED_REQUIREMENT:-}" ]]; then
 	APP_REQUIREMENT=("-r=$DOCKHARBOR_DESIGNATED_REQUIREMENT")
 fi
-codesign --force --sign "$IDENTITY" "$@" "${APP_REQUIREMENT[@]}" \
+codesign --force --sign "$IDENTITY" "$@" ${APP_REQUIREMENT[@]+"${APP_REQUIREMENT[@]}"} \
 	--entitlements "$ROOT/Resources/DockHarbor.entitlements" \
 	"$APP"

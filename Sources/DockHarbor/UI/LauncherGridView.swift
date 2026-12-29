@@ -24,7 +24,7 @@ final class LauncherGridView: NSView {
     var onDrop: ((UUID, Drop) -> Void)?
     var onDragging: ((Bool) -> Void)?
     private var items: [LauncherItem] = []
-    private var catalog: [CatalogEntry] = []
+    private var catalogIndex = LauncherCatalogIndex([])
     private var folderID: UUID?
     private var targets: [Target] = []
     private var rootTargets: [Target] = []
@@ -49,7 +49,7 @@ final class LauncherGridView: NSView {
     func configure(items: [LauncherItem], catalog: [CatalogEntry], folderID: UUID?, width: CGFloat, height: CGFloat) {
         guard !isDragging else { return }
         self.items = items
-        self.catalog = catalog
+        self.catalogIndex = LauncherCatalogIndex(catalog)
         self.folderID = folderID
         rebuild(width: width, minimumHeight: height)
     }
@@ -119,19 +119,20 @@ final class LauncherGridView: NSView {
         }
     }
 
-    private func image(_ app: LauncherApplication, size: CGFloat = 48) -> NSImage {
-        guard let entry = app.resolve(in: catalog), let url = entry.url,
-              FileManager.default.fileExists(atPath: url.path) else {
+    private func image(_ app: LauncherApplication, entry: CatalogEntry? = nil, size: CGFloat = 48) -> NSImage {
+        let resolved = entry ?? app.resolve(in: catalogIndex)
+        guard let url = resolved?.url else {
             return NSImage(systemSymbolName: "questionmark.app", accessibilityDescription: app.name) ?? NSImage()
         }
-        return IconService.shared.icon(for: url, key: entry.bundleID.map { "app:\($0)" },
+        return IconService.shared.icon(for: url, key: resolved?.bundleID.map { "app:\($0)" },
                                       pointSize: size, scale: window?.backingScaleFactor ?? 2)
     }
 
     private func appTile(_ app: LauncherApplication, frame: NSRect) -> LauncherGridButton {
+        let entry = app.resolve(in: catalogIndex)
         let button = makeButton(id: app.id, name: app.name, frame: frame,
-                                icon: image(app), action: { [weak self] in self?.onOpen?(app) })
-        if app.resolve(in: catalog) == nil { button.alphaValue = 0.48 }
+                                icon: image(app, entry: entry), action: { [weak self] in self?.onOpen?(app) })
+        if entry == nil { button.alphaValue = 0.48 }
         return button
     }
 
@@ -223,19 +224,20 @@ final class LauncherGridView: NSView {
 
     private func preview(_ apps: [LauncherApplication]) -> NSImage {
         let size = NSSize(width: 46, height: 46)
-        let result = NSImage(size: size)
-        result.lockFocus()
-        NSColor.labelColor.withAlphaComponent(0.10).setFill()
-        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: 9, yRadius: 9).fill()
-        for (i, app) in apps.prefix(4).enumerated() {
-            let rect = NSRect(x: 3 + CGFloat(i % 2) * 21, y: 24 - CGFloat(i / 2) * 21, width: 19, height: 19)
-            image(app, size: 19).draw(in: rect)
+        let icons = apps.prefix(4).map { image($0, size: 19) }
+        let emptyIcon = apps.isEmpty ? emptyFolderIcon(size: 32) : nil
+        return NSImage(size: size, flipped: false) { rect in
+            NSColor.labelColor.withAlphaComponent(0.10).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill()
+            for (i, icon) in icons.enumerated() {
+                let tileRect = NSRect(x: 3 + CGFloat(i % 2) * 21, y: 24 - CGFloat(i / 2) * 21, width: 19, height: 19)
+                icon.draw(in: tileRect)
+            }
+            if let emptyIcon {
+                emptyIcon.draw(in: NSRect(x: 7, y: 7, width: 32, height: 32))
+            }
+            return true
         }
-        if apps.isEmpty {
-            emptyFolderIcon(size: 32).draw(in: NSRect(x: 7, y: 7, width: 32, height: 32))
-        }
-        result.unlockFocus()
-        return result
     }
 
     private func emptyFolderIcon(size: CGFloat) -> NSImage {
@@ -257,6 +259,53 @@ final class LauncherGridView: NSView {
         }
     }
 
+    private func isRootApp(_ id: UUID) -> Bool {
+        items.contains {
+            if case .app(let app) = $0 { return app.id == id }
+            return false
+        }
+    }
+
+    /// Resolves a drag point to a target slot, bridging the `spacing` gaps between tiles and
+    /// snapping row margins / trailing space so drops never fail merely from landing in a gap.
+    /// Returns `nil` when pointing directly at the dragged item's own slot (no-op).
+    static func resolveDropTarget(
+        at point: NSPoint,
+        in choices: [Target],
+        excluding draggedID: UUID,
+        spacing: CGFloat
+    ) -> (target: Target, after: Bool, directHit: Bool)? {
+        let pad = spacing / 2 + 1
+        // Direct hit on any tile including half the surrounding gap.
+        if let hit = choices.first(where: { $0.frame.insetBy(dx: -pad, dy: -pad).contains(point) }) {
+            guard hit.id != draggedID else { return nil }
+            return (hit, point.x > hit.frame.midX, hit.frame.contains(point))
+        }
+        let others = choices.filter { $0.id != draggedID }
+        guard !others.isEmpty else { return nil }
+        // Prefer tiles on the same visual row band as `point`.
+        let sameRow = others.filter { point.y >= $0.frame.minY - pad && point.y <= $0.frame.maxY + pad }
+        if !sameRow.isEmpty {
+            if let nearest = sameRow.min(by: { abs($0.frame.midX - point.x) < abs($1.frame.midX - point.x) }) {
+                return (nearest, point.x > nearest.frame.midX, false)
+            }
+        }
+        // Below the last row: append after the final tile. Above the first row: prepend before first.
+        if let maxY = others.map(\.frame.maxY).max(), point.y > maxY, let last = others.last {
+            return (last, true, false)
+        }
+        if let minY = others.map(\.frame.minY).min(), point.y < minY, let first = others.first {
+            return (first, false, false)
+        }
+        if let nearest = others.min(by: {
+            hypot($0.frame.midX - point.x, $0.frame.midY - point.y)
+                < hypot($1.frame.midX - point.x, $1.frame.midY - point.y)
+        }) {
+            return (nearest, point.x > nearest.frame.midX, false)
+        }
+        return nil
+    }
+
     private func drag(_ id: UUID, event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if draggedID == nil {
@@ -272,9 +321,6 @@ final class LauncherGridView: NSView {
             self.ghost = ghost
             let indicator = NSView()
             indicator.wantsLayer = true
-            indicator.layer?.cornerRadius = 9
-            indicator.layer?.borderWidth = 2
-            indicator.layer?.borderColor = NSColor.controlAccentColor.cgColor
             addSubview(indicator, positioned: .below, relativeTo: ghost)
             self.indicator = indicator
         }
@@ -298,10 +344,17 @@ final class LauncherGridView: NSView {
             folderForeground?.alphaValue = 1
         }
         let choices = outside ? rootTargets : targets
-        let target = choices.first { $0.id != id && $0.frame.contains(point) }
-        let centralTarget = folderID == nil && target.map {
-            $0.frame.insetBy(dx: $0.frame.width * 0.16, dy: $0.frame.height * 0.16).contains(point)
-        } == true ? target?.id : nil
+        let resolved = Self.resolveDropTarget(at: point, in: choices, excluding: id, spacing: spacing)
+        let canMerge = !outside && folderID == nil && isRootApp(id)
+        let centralTarget: UUID? = if canMerge, let resolved, resolved.directHit,
+            resolved.target.frame.insetBy(
+                dx: resolved.target.frame.width * 0.24,
+                dy: resolved.target.frame.height * 0.24
+            ).contains(point) {
+            resolved.target.id
+        } else {
+            nil
+        }
         if centralTarget != hoverID {
             mergeWork?.cancel()
             mergeArmed = false
@@ -311,36 +364,72 @@ final class LauncherGridView: NSView {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.isDragging, self.hoverID == centralTarget else { return }
                     self.mergeArmed = true
-                    self.indicator?.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
+                    self.updateIndicator(for: resolved, merge: true)
                 }
                 mergeWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
             }
         }
-        if let target {
-            indicator?.frame = target.frame
-            indicator?.isHidden = false
-        } else { indicator?.isHidden = true }
-        if !mergeArmed { indicator?.layer?.backgroundColor = NSColor.clear.cgColor }
+        updateIndicator(for: resolved, merge: mergeArmed && centralTarget != nil)
         autoscroll(with: event)
+    }
+
+    private func updateIndicator(
+        for resolved: (target: Target, after: Bool, directHit: Bool)?,
+        merge: Bool
+    ) {
+        guard let indicator else { return }
+        guard let resolved else {
+            indicator.isHidden = true
+            return
+        }
+        indicator.isHidden = false
+        if merge {
+            indicator.frame = resolved.target.frame
+            indicator.layer?.cornerRadius = 11
+            indicator.layer?.borderWidth = 2
+            indicator.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            indicator.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.20).cgColor
+        } else {
+            let barWidth: CGFloat = 3
+            let x = resolved.after
+                ? resolved.target.frame.maxX + (spacing - barWidth) / 2
+                : resolved.target.frame.minX - (spacing + barWidth) / 2
+            let insetY: CGFloat = 6
+            indicator.frame = NSRect(
+                x: x,
+                y: resolved.target.frame.minY + insetY,
+                width: barWidth,
+                height: max(12, resolved.target.frame.height - insetY * 2))
+            indicator.layer?.cornerRadius = barWidth / 2
+            indicator.layer?.borderWidth = 0
+            indicator.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        }
     }
 
     private func finish(_ id: UUID, event: NSEvent) -> Bool {
         guard draggedID == id else { return false }
         let point = convert(event.locationInWindow, from: nil)
-        let outside = folderID != nil && !folderArea.contains(point)
-        if folderID == nil && !visibleRect.contains(point) {
+        guard visibleRect.contains(point) else {
             cancelDrag()
             return true
         }
+        let outside = folderID != nil && !folderArea.contains(point)
         let choices = outside ? rootTargets : targets
-        let target = choices.first { $0.id != id && $0.frame.contains(point) }
-        let merge = !outside && folderID == nil && target.map {
-            $0.frame.insetBy(dx: $0.frame.width * 0.16, dy: $0.frame.height * 0.16).contains(point)
-        } == true && hoverID == target?.id && Date().timeIntervalSince(hoverSince) >= 0.30
-        let after = target.map { point.x > $0.frame.midX } ?? false
+        let resolved = Self.resolveDropTarget(at: point, in: choices, excluding: id, spacing: spacing)
+        guard resolved != nil || outside else {
+            cancelDrag()
+            return true
+        }
+        let canMerge = !outside && folderID == nil && isRootApp(id)
+        let merge = canMerge && (resolved.map {
+            $0.directHit && $0.target.frame.insetBy(
+                dx: $0.target.frame.width * 0.24,
+                dy: $0.target.frame.height * 0.24
+            ).contains(point) && hoverID == $0.target.id && Date().timeIntervalSince(hoverSince) >= 0.35
+        } ?? false)
         cancelDrag()
-        onDrop?(id, Drop(target: target?.id, merge: merge, after: after, outsideFolder: outside))
+        onDrop?(id, Drop(target: resolved?.target.id, merge: merge, after: resolved?.after ?? false, outsideFolder: outside))
         return true
     }
 

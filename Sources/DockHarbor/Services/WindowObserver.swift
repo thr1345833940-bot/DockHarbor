@@ -13,6 +13,9 @@ final class WindowObserver {
     /// matters for `kAXSheetCreatedNotification`: a sheet is not in the app's window list, so the
     /// notification is the only trace of it we ever get.
     var onChange: ((pid_t, String) -> Void)?
+    /// Called when a window moves or resizes, kept separate from `onChange` so dragging a window
+    /// never triggers bar rebuilds on every frame.
+    var onGeometryChange: ((pid_t) -> Void)?
 
     private var observers: [pid_t: AXObserver] = [:]
     private var observedWindows: [pid_t: [AXUIElement]] = [:]
@@ -31,11 +34,19 @@ final class WindowObserver {
     private static let windowNotifications = [
         kAXUIElementDestroyedNotification,
         kAXTitleChangedNotification,
+        kAXWindowMovedNotification,
+        kAXWindowResizedNotification,
     ]
 
     init() {
         axWindowChangeHandler = { pid, notification in
-            MainActor.assumeIsolated { sharedWindowObserver?.onChange?(pid, notification) }
+            MainActor.assumeIsolated {
+                if notification == kAXWindowMovedNotification || notification == kAXWindowResizedNotification {
+                    sharedWindowObserver?.onGeometryChange?(pid)
+                } else {
+                    sharedWindowObserver?.onChange?(pid, notification)
+                }
+            }
         }
         sharedWindowObserver = self
     }

@@ -94,6 +94,8 @@ struct DockItem: Identifiable, Equatable {
     var displays: Set<CGDirectDisplayID> = []
     /// Running, but drawn without the running indicator — see `Settings.windowlessApps`.
     var isUnmarked: Bool = false
+    /// Whether this folder cell is DockHarbor's own Medium Apps stack.
+    var isMediumAppsFolder: Bool = false
 
     var id: String {
         switch kind {
@@ -190,19 +192,20 @@ struct DockItem: Identifiable, Equatable {
         return false
     }
 
-    /// The curated occasional-use stack has its own place after running applications.
-    var isMediumAppsFolder: Bool {
-        guard case .folder(let url) = kind else { return false }
-        return url.lastPathComponent == "Medium Apps"
-    }
-
     /// The divider the bar draws for itself. It has no stored counterpart, so it must not offer
     /// "Remove Separator" the way a user-added one does.
-    var isImplicitSeparator: Bool {
-        if case .separator(let token) = kind {
-            return token == DockItem.pinDividerToken || token == DockItem.mediumAppsDividerToken
-        }
+    var isPinDivider: Bool {
+        if case .separator(let token) = kind { return token == DockItem.pinDividerToken }
         return false
+    }
+
+    var isMediumAppsDivider: Bool {
+        if case .separator(let token) = kind { return token == DockItem.mediumAppsDividerToken }
+        return false
+    }
+
+    var isImplicitSeparator: Bool {
+        isPinDivider || isMediumAppsDivider
     }
 
     var isApp: Bool {
