@@ -58,17 +58,100 @@ enum LauncherContent {
 
     // MARK: - Search
 
+    private struct SearchKey: Sendable {
+        let folded: String
+        let words: [String]
+        let wordInitials: String
+        let compactPinyin: String?
+        let pinyinInitials: String?
+    }
+
+    private final class SearchKeyCache: @unchecked Sendable {
+        static let shared = SearchKeyCache()
+        private let lock = NSLock()
+        private var keys: [String: SearchKey] = [:]
+
+        func key(for name: String) -> SearchKey {
+            lock.lock()
+            if let existing = keys[name] {
+                lock.unlock()
+                return existing
+            }
+            lock.unlock()
+
+            let computed = Self.build(name)
+            lock.lock()
+            if keys.count >= 2048 { keys.removeAll(keepingCapacity: true) }
+            keys[name] = computed
+            lock.unlock()
+            return computed
+        }
+
+        func preheat(names: [String]) {
+            var missing: [String] = []
+            lock.lock()
+            for name in names where keys[name] == nil {
+                missing.append(name)
+            }
+            lock.unlock()
+            guard !missing.isEmpty else { return }
+            let built = missing.map { ($0, Self.build($0)) }
+            lock.lock()
+            if keys.count + built.count > 2048 { keys.removeAll(keepingCapacity: true) }
+            for (name, key) in built { keys[name] = key }
+            lock.unlock()
+        }
+
+        private static func build(_ name: String) -> SearchKey {
+            let folded = LauncherContent.fold(name)
+            let words = folded.split(whereSeparator: { " -_.".contains($0) }).map(String.init)
+            let wordInitials = words.count > 1 ? String(words.compactMap(\.first)) : ""
+            let latin = LauncherContent.fold(name.applyingTransform(.toLatin, reverse: false) ?? name)
+            if latin != folded {
+                let tokens = latin.split { !$0.isLetter && !$0.isNumber }
+                return SearchKey(
+                    folded: folded,
+                    words: words,
+                    wordInitials: wordInitials,
+                    compactPinyin: tokens.joined(),
+                    pinyinInitials: String(tokens.compactMap(\.first)))
+            }
+            return SearchKey(
+                folded: folded,
+                words: words,
+                wordInitials: wordInitials,
+                compactPinyin: nil,
+                pinyinInitials: nil)
+        }
+    }
+
+    /// Pre-computes folded and pinyin search keys off the main thread so the first search keystroke
+    /// does not pay ICU's one-time `Han-Latin` table load cost on the UI thread.
+    static func preheatSearchIndex(for entries: [CatalogEntry]) {
+        let names = entries.map(\.name)
+            + SystemCatalog.settingsPanes().map(\.name)
+            + SystemCatalog.folders().map(\.name)
+            + SystemCatalog.power().map(\.name)
+        Task.detached(priority: .utility) {
+            SearchKeyCache.shared.preheat(names: names)
+        }
+    }
+
     /// Best matches first: what you typed starting the name, then starting a word inside it, then
     /// its initials, then anywhere at all. "code" should reach Visual Studio Code before Xcode.
     static func matches(in entries: [CatalogEntry], query: String) -> [CatalogEntry] {
         let needle = fold(query)
         guard !needle.isEmpty else { return entries }
+        let compactQuery = needle.filter { $0.isLetter || $0.isNumber }
 
         // Two statements, not one chain: as a single expression it is more than Swift 6.4's type
         // checker will solve in time.
         let ranked: [(rank: Int, index: Int, entry: CatalogEntry)] = entries
             .enumerated()
-            .compactMap { index, entry in score(entry.name, needle).map { (rank: $0, index: index, entry: entry) } }
+            .compactMap { index, entry in
+                score(entry.name, needle: needle, compactQuery: compactQuery)
+                    .map { (rank: $0, index: index, entry: entry) }
+            }
         // `sorted` is not stable, so the original index breaks ties rather than leaving the
         // order of equally good matches to the sort's internals.
         return ranked
@@ -76,22 +159,15 @@ enum LauncherContent {
             .map(\.entry)
     }
 
-    private static func score(_ name: String, _ needle: String) -> Int? {
-        let haystack = fold(name)
-        if haystack.hasPrefix(needle) { return 0 }
-        let words = haystack.split(whereSeparator: { " -_.".contains($0) })
-        if words.contains(where: { $0.hasPrefix(needle) }) { return 1 }
-        if words.count > 1, String(words.compactMap(\.first)).hasPrefix(needle) { return 2 }
-        if haystack.contains(needle) { return 3 }
-        // Foundation's Latin transform also handles accented pinyin. Keep direct-name matches
-        // ahead of transliteration matches and support both full syllables and their initials.
-        let latin = fold(name.applyingTransform(.toLatin, reverse: false) ?? name)
-        guard latin != haystack else { return nil }
-        let tokens = latin.split { !$0.isLetter && !$0.isNumber }
-        let compact = tokens.joined()
-        let initials = String(tokens.compactMap(\.first))
-        let compactQuery = needle.filter { $0.isLetter || $0.isNumber }
-        guard !compactQuery.isEmpty else { return nil }
+    private static func score(_ name: String, needle: String, compactQuery: String) -> Int? {
+        let key = SearchKeyCache.shared.key(for: name)
+        if key.folded.hasPrefix(needle) { return 0 }
+        if key.words.contains(where: { $0.hasPrefix(needle) }) { return 1 }
+        if !key.wordInitials.isEmpty, key.wordInitials.hasPrefix(needle) { return 2 }
+        if key.folded.contains(needle) { return 3 }
+        guard !compactQuery.isEmpty,
+              let compact = key.compactPinyin,
+              let initials = key.pinyinInitials else { return nil }
         if compact.hasPrefix(compactQuery) || initials.hasPrefix(compactQuery) { return 4 }
         if compact.contains(compactQuery) { return 5 }
         return nil

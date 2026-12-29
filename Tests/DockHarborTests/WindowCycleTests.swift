@@ -65,3 +65,33 @@ private func cycle(_ keys: [CycleKey], from focused: Int) -> Int {
     let keys = [key("Note 10"), key("Note 2"), key("Note 1")]
     #expect(WindowService.cycleOrder(keys).map { keys[$0].title } == ["Note 1", "Note 2", "Note 10"])
 }
+
+/// Clicking a window button whose `toggleWindow` fails (stale title or timed-out app) must fall
+/// back straight to activating the app instead of repeating the same AX resolution via `raiseWindow`.
+@MainActor
+@Test func failedWindowPressDoesNotRepeatRaiseResolution() {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("dockharbor-press-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let persistence = Persistence(directory: dir)
+    let running = RunningAppsService()
+    defer { running.stop() }
+    let model = DockModel(persistence: persistence, running: running, settings: Settings())
+
+    var toggleCalls = 0
+    var raiseCalls = 0
+    model.toggleWindow = { _ in toggleCalls += 1; return false }
+    model.raiseWindow = { _ in raiseCalls += 1; return false }
+
+    let ref = AppRef(
+        bundleID: "com.example.missing",
+        url: URL(fileURLWithPath: "/nonexistent/Missing.app"),
+        name: "Missing")
+    let window = WindowRef(pid: 999_999, title: "Stale Title", isMinimized: false)
+    let item = DockItem(kind: .window(ref, window), isRunning: true, pid: 999_999)
+
+    model.press(item)
+    #expect(toggleCalls == 1)
+    #expect(raiseCalls == 0)
+}

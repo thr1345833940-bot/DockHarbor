@@ -31,12 +31,18 @@ final class LauncherGridView: NSView {
     private var folderArea = NSRect.zero
     private var draggedID: UUID?
     private var dragStart = NSPoint.zero
+    private var lastDragPoint = NSPoint.zero
     private var hoverID: UUID?
     private var hoverSince = Date.distantPast
     private var ghost: NSImageView?
     private var indicator: NSView?
-    private var rootBackground: NSView?
-    private var folderForeground: NSView?
+    private var rootBackground: LauncherGridBackground?
+    private var folderForeground: LauncherGridContainer?
+    private var rootTileViews: [UUID: NSView] = [:]
+    private var rootTileSignatures: [UUID: RootTileSignature] = [:]
+    private var cachedRootLayout: (items: [LauncherItem], columns: Int, placements: [LauncherGridPlacement])?
+    private var cachedCatalog: [CatalogEntry] = []
+    private var cachedFolderOverlay: (id: UUID, folder: LauncherFolder, width: CGFloat, visibleOriginY: CGFloat)?
     private var outsideWork: DispatchWorkItem?
     private var mergeWork: DispatchWorkItem?
     private var outsideArmed = false
@@ -46,76 +52,188 @@ final class LauncherGridView: NSView {
     override var isFlipped: Bool { true }
     var isDragging: Bool { draggedID != nil }
 
-    func configure(items: [LauncherItem], catalog: [CatalogEntry], folderID: UUID?, width: CGFloat, height: CGFloat) {
-        guard !isDragging else { return }
-        self.items = items
-        self.catalogIndex = LauncherCatalogIndex(catalog)
-        self.folderID = folderID
-        rebuild(width: width, minimumHeight: height)
+    private struct RootTileSignature: Equatable {
+        var item: LauncherItem
+        var resolvedPaths: [String?]
+        var compactMode: Bool
+        var largeColumns: Int
+        var folderSize: NSSize?
+        var scale: CGFloat
     }
 
-    private func rebuild(width: CGFloat, minimumHeight: CGFloat) {
-        subviews.forEach { $0.removeFromSuperview() }
-        targets = []
+    func configure(
+        items: [LauncherItem],
+        catalog: [CatalogEntry],
+        folderID: UUID?,
+        width: CGFloat,
+        height: CGFloat,
+        visibleOriginY: CGFloat = 0
+    ) {
+        guard !isDragging else { return }
+        let catalogChanged = catalog != cachedCatalog
+        if catalogChanged {
+            cachedCatalog = catalog
+            catalogIndex = LauncherCatalogIndex(catalog)
+        }
+        self.items = items
+        self.folderID = folderID
+        syncViews(width: width, minimumHeight: height, visibleOriginY: visibleOriginY, catalogChanged: catalogChanged)
+    }
+
+    private func syncViews(
+        width: CGFloat,
+        minimumHeight: CGFloat,
+        visibleOriginY: CGFloat,
+        catalogChanged: Bool
+    ) {
         let width = max(1, width)
-        rootBackground = nil
-        folderForeground = nil
         let columns = max(1, Int((width - 24) / pitch))
         let cell = min(pitch, max(60, (width - 24) / CGFloat(columns)))
         let left = max(8, (width - CGFloat(columns) * cell) / 2)
-        let rootLayout = LauncherGridLayout.place(items, columns: columns)
+
+        let rootLayout: [LauncherGridPlacement]
+        if let cached = cachedRootLayout, cached.columns == columns, cached.items == items {
+            rootLayout = cached.placements
+        } else {
+            let computed = LauncherGridLayout.place(items, columns: columns)
+            cachedRootLayout = (items, columns, computed)
+            rootLayout = computed
+        }
+
         func rect(_ placement: LauncherGridPlacement, origin: NSPoint, pitch: CGFloat) -> NSRect {
             NSRect(x: origin.x + CGFloat(placement.column) * pitch,
                    y: origin.y + CGFloat(placement.row) * pitch,
                    width: CGFloat(placement.width) * pitch - spacing,
                    height: CGFloat(placement.height) * pitch - spacing)
         }
+
         rootTargets = rootLayout.map { Target(id: $0.id, frame: rect($0, origin: NSPoint(x: left, y: 12), pitch: cell)) }
         let rootHeight = CGFloat(rootLayout.map { $0.row + $0.height }.max() ?? 1) * cell + 24
-        if let folderID, case .folder(let folder)? = items.first(where: { $0.id == folderID }) {
-            // The folder lives in the same scroll area. The margins are a drop-out zone.
+
+        let openedFolder: LauncherFolder? = folderID.flatMap { id in
+            guard case .folder(let folder)? = items.first(where: { $0.id == id }) else { return nil }
+            return folder
+        }
+
+        let rootHost: NSView
+        if openedFolder != nil {
+            let bg = rootBackground ?? LauncherGridBackground(frame: NSRect(x: 0, y: 0, width: width, height: rootHeight))
+            bg.frame = NSRect(x: 0, y: 0, width: width, height: rootHeight)
+            bg.alphaValue = 0.14
+            if bg.superview !== self { addSubview(bg) }
+            rootBackground = bg
+            rootHost = bg
+        } else {
+            rootHost = self
+        }
+
+        let scale = window?.backingScaleFactor ?? 2
+        let liveIDs = Set(items.map(\.id))
+        for staleID in Array(rootTileViews.keys) where !liveIDs.contains(staleID) {
+            rootTileViews.removeValue(forKey: staleID)?.removeFromSuperview()
+            rootTileSignatures.removeValue(forKey: staleID)
+        }
+
+        for (item, target) in zip(items, rootTargets) {
+            let sig = tileSignature(for: item, frame: target.frame, scale: scale)
+            let tileView: NSView
+            if let existing = rootTileViews[item.id], rootTileSignatures[item.id] == sig {
+                tileView = existing
+            } else {
+                rootTileViews[item.id]?.removeFromSuperview()
+                switch item {
+                case .app(let app): tileView = appTile(app, frame: target.frame)
+                case .folder(let folder): tileView = folderTile(folder, frame: target.frame)
+                }
+                rootTileViews[item.id] = tileView
+                rootTileSignatures[item.id] = sig
+            }
+            if tileView.frame != target.frame { tileView.frame = target.frame }
+            if tileView.superview !== rootHost { rootHost.addSubview(tileView) }
+        }
+
+        if let folder = openedFolder {
             let folderWidth = min(width - 24, max(180, width * 0.82))
             let folderColumns = max(1, Int((folderWidth - 20) / pitch))
             let folderPitch = min(pitch, (folderWidth - 20) / CGFloat(folderColumns))
             let placements = LauncherGridLayout.place(folder.apps.map(LauncherItem.app), columns: folderColumns)
             let folderHeight = max(160, CGFloat(placements.map { $0.row + $0.height }.max() ?? 1) * folderPitch + 24)
-            folderArea = NSRect(x: (width - folderWidth) / 2, y: 14, width: folderWidth, height: folderHeight)
-            let root = LauncherGridBackground(frame: NSRect(x: 0, y: 0, width: width, height: rootHeight))
-            for (item, target) in zip(items, rootTargets) {
-                switch item {
-                case .app(let app): root.addSubview(appTile(app, frame: target.frame))
-                case .folder(let folder): root.addSubview(folderTile(folder, frame: target.frame))
+            let anchorY = max(14, visibleOriginY + 14)
+            folderArea = NSRect(x: (width - folderWidth) / 2, y: anchorY, width: folderWidth, height: folderHeight)
+            let totalHeight = max(minimumHeight, rootHeight, folderArea.maxY + 14)
+
+            let reuseFolder = !catalogChanged
+                && cachedFolderOverlay?.id == folder.id
+                && cachedFolderOverlay?.folder == folder
+                && abs((cachedFolderOverlay?.width ?? -1) - width) < 0.5
+                && abs((cachedFolderOverlay?.visibleOriginY ?? -1) - visibleOriginY) < 0.5
+                && folderForeground?.superview === self
+
+            if !reuseFolder {
+                folderForeground?.removeFromSuperview()
+                targets = []
+                let foreground = LauncherGridContainer(frame: NSRect(x: 0, y: 0, width: width, height: totalHeight))
+                if let bg = rootBackground {
+                    addSubview(foreground, positioned: .above, relativeTo: bg)
+                } else {
+                    addSubview(foreground)
                 }
+                folderForeground = foreground
+                let backdrop = NSView(frame: folderArea)
+                backdrop.wantsLayer = true
+                backdrop.layer?.cornerRadius = 16
+                backdrop.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.90).cgColor
+                foreground.addSubview(backdrop)
+                let origin = NSPoint(
+                    x: folderArea.minX + (folderWidth - CGFloat(folderColumns) * folderPitch) / 2,
+                    y: folderArea.minY + 12)
+                for placement in placements {
+                    guard let app = folder.apps.first(where: { $0.id == placement.id }) else { continue }
+                    let frame = rect(placement, origin: origin, pitch: folderPitch)
+                    targets.append(Target(id: app.id, frame: frame))
+                    foreground.addSubview(appTile(app, frame: frame))
+                }
+                cachedFolderOverlay = (folder.id, folder, width, visibleOriginY)
+            } else {
+                folderForeground?.frame = NSRect(x: 0, y: 0, width: width, height: totalHeight)
             }
-            root.alphaValue = 0.14
-            addSubview(root)
-            rootBackground = root
-            let foreground = LauncherGridContainer(frame: NSRect(x: 0, y: 0, width: width, height: folderArea.maxY + 14))
-            addSubview(foreground)
-            folderForeground = foreground
-            let backdrop = NSView(frame: folderArea)
-            backdrop.wantsLayer = true
-            backdrop.layer?.cornerRadius = 16
-            backdrop.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.90).cgColor
-            foreground.addSubview(backdrop)
-            let origin = NSPoint(x: folderArea.minX + (folderWidth - CGFloat(folderColumns) * folderPitch) / 2, y: 26)
-            for placement in placements {
-                guard let app = folder.apps.first(where: { $0.id == placement.id }) else { continue }
-                let frame = rect(placement, origin: origin, pitch: folderPitch)
-                targets.append(Target(id: app.id, frame: frame))
-                foreground.addSubview(appTile(app, frame: frame))
-            }
-            setFrameSize(NSSize(width: width, height: max(minimumHeight, rootHeight, folderArea.maxY + 14)))
+            let targetSize = NSSize(width: width, height: totalHeight)
+            if frame.size != targetSize { setFrameSize(targetSize) }
         } else {
+            folderForeground?.removeFromSuperview()
+            folderForeground = nil
+            cachedFolderOverlay = nil
+            rootBackground?.removeFromSuperview()
+            rootBackground = nil
             folderArea = .zero
             targets = rootTargets
-            for (item, target) in zip(items, rootTargets) {
-                switch item {
-                case .app(let app): addSubview(appTile(app, frame: target.frame))
-                case .folder(let folder): addSubview(folderTile(folder, frame: target.frame))
-                }
-            }
-            setFrameSize(NSSize(width: width, height: max(minimumHeight, rootHeight)))
+            let targetSize = NSSize(width: width, height: max(minimumHeight, rootHeight))
+            if frame.size != targetSize { setFrameSize(targetSize) }
+        }
+    }
+
+    private func tileSignature(for item: LauncherItem, frame: NSRect, scale: CGFloat) -> RootTileSignature {
+        switch item {
+        case .app(let app):
+            return RootTileSignature(
+                item: item,
+                resolvedPaths: [app.resolve(in: catalogIndex)?.url?.standardizedFileURL.path],
+                compactMode: false,
+                largeColumns: 1,
+                folderSize: nil,
+                scale: scale)
+        case .folder(let folder):
+            let compact = folder.style == .compact1x1 || frame.width < pitch * 1.5
+            let largeCols = compact ? 1 : min(folder.style.columns, max(2, Int(round(frame.width / pitch))))
+            let paths = folder.apps.map { $0.resolve(in: catalogIndex)?.url?.standardizedFileURL.path }
+            let size = compact ? nil : NSSize(width: frame.width.rounded(), height: frame.height.rounded())
+            return RootTileSignature(
+                item: item,
+                resolvedPaths: paths,
+                compactMode: compact,
+                largeColumns: largeCols,
+                folderSize: size,
+                scale: scale)
         }
     }
 
@@ -324,25 +442,53 @@ final class LauncherGridView: NSView {
             addSubview(indicator, positioned: .below, relativeTo: ghost)
             self.indicator = indicator
         }
+        lastDragPoint = point
         ghost?.frame.origin = NSPoint(x: point.x - 23, y: point.y - 23)
-        let outside = folderID != nil && !folderArea.contains(point)
-        if outside && !outsideArmed && outsideWork == nil {
+        let rawOutside = folderID != nil && !folderArea.contains(point)
+        if rawOutside && !outsideArmed && outsideWork == nil {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.isDragging else { return }
+                guard let self, self.isDragging, self.draggedID == id else { return }
                 self.outsideArmed = true
                 self.rootBackground?.alphaValue = 1
                 self.folderForeground?.alphaValue = 0.08
                 self.outsideWork = nil
+                self.updateDragTarget(id: id, point: self.lastDragPoint)
             }
             outsideWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
-        } else if !outside {
+        } else if !rawOutside {
             outsideWork?.cancel()
             outsideWork = nil
             outsideArmed = false
             rootBackground?.alphaValue = 0.14
             folderForeground?.alphaValue = 1
         }
+        updateDragTarget(id: id, point: point)
+        autoscroll(with: event)
+    }
+
+    /// Evaluates whether a drag point outside an open folder is actually armed for drop-out.
+    nonisolated static func shouldDropOutsideFolder(
+        folderOpen: Bool, pointInsideFolder: Bool, outsideArmed: Bool
+    ) -> Bool {
+        folderOpen && !pointInsideFolder && outsideArmed
+    }
+
+    private func updateDragTarget(id: UUID, point: NSPoint) {
+        let rawOutside = folderID != nil && !folderArea.contains(point)
+        if rawOutside && !outsideArmed {
+            // Waiting for the 280ms arming delay before committing to a desktop drop-out: keep the
+            // visual indicator hidden so preview and drop behaviour never disagree.
+            mergeWork?.cancel()
+            mergeArmed = false
+            hoverID = nil
+            indicator?.isHidden = true
+            return
+        }
+        let outside = Self.shouldDropOutsideFolder(
+            folderOpen: folderID != nil,
+            pointInsideFolder: folderArea.contains(point),
+            outsideArmed: outsideArmed)
         let choices = outside ? rootTargets : targets
         let resolved = Self.resolveDropTarget(at: point, in: choices, excluding: id, spacing: spacing)
         let canMerge = !outside && folderID == nil && isRootApp(id)
@@ -371,7 +517,6 @@ final class LauncherGridView: NSView {
             }
         }
         updateIndicator(for: resolved, merge: mergeArmed && centralTarget != nil)
-        autoscroll(with: event)
     }
 
     private func updateIndicator(
@@ -414,7 +559,15 @@ final class LauncherGridView: NSView {
             cancelDrag()
             return true
         }
-        let outside = folderID != nil && !folderArea.contains(point)
+        let rawOutside = folderID != nil && !folderArea.contains(point)
+        if rawOutside && !outsideArmed {
+            cancelDrag()
+            return true
+        }
+        let outside = Self.shouldDropOutsideFolder(
+            folderOpen: folderID != nil,
+            pointInsideFolder: folderArea.contains(point),
+            outsideArmed: outsideArmed)
         let choices = outside ? rootTargets : targets
         let resolved = Self.resolveDropTarget(at: point, in: choices, excluding: id, spacing: spacing)
         guard resolved != nil || outside else {

@@ -199,7 +199,8 @@ final class AppCatalogService {
         else { refreshIfStale(maxAge: 0) }
     }
 
-    private func applyScan(_ scanned: [CatalogEntry], now: Date = Date()) {
+    @discardableResult
+    private func applyScan(_ scanned: [CatalogEntry], now: Date = Date()) -> Bool {
         // Preserve the last observed entry during an in-place update. Desktop references live
         // independently of the scan and are never removed merely because a bundle is missing.
         let paths = Set(scanned.compactMap { $0.url?.standardizedFileURL.path })
@@ -212,7 +213,9 @@ final class AppCatalogService {
             else { missingSince.removeValue(forKey: path) }
         }
         for path in paths { missingSince.removeValue(forKey: path) }
-        entries = combined.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let sorted = combined.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let changed = sorted != entries
+        if changed { entries = sorted }
         expiryTask?.cancel()
         if let earliest = missingSince.values.min() {
             let delay = max(0.1, 15 - now.timeIntervalSince(earliest))
@@ -221,6 +224,7 @@ final class AppCatalogService {
                 self?.invalidate()
             }
         }
+        return changed
     }
 
     func refreshIfStale(maxAge: TimeInterval = 120) {
@@ -235,14 +239,27 @@ final class AppCatalogService {
             let scanned = await Task.detached(priority: .utility) { AppCatalog.scan(roots: scanRoots) }.value
             self.isScanning = false
             if scanRoots == self.roots {
-                self.applyScan(scanned)
+                let changed = self.applyScan(scanned)
                 self.lastScan = Date()
-                self.onChange?()
+                if changed {
+                    self.preheatCaches(for: self.entries)
+                    self.onChange?()
+                }
             }
             if self.needsScan {
                 self.needsScan = false
                 self.invalidate()
             }
         }
+    }
+
+    private func preheatCaches(for entries: [CatalogEntry]) {
+        LauncherContent.preheatSearchIndex(for: entries)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let iconEntries: [(url: URL, key: String?)] = entries.compactMap { entry in
+            guard let url = entry.url else { return nil }
+            return (url, entry.bundleID.map { "app:\($0)" })
+        }
+        IconService.shared.preheat(entries: iconEntries, pointSize: 48, scale: scale)
     }
 }

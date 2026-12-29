@@ -81,4 +81,27 @@ import Testing
         let onMiddle = CGRect(x: 3500, y: 100, width: 900, height: 800)
         #expect(WindowClearance.owningDisplay(for: onMiddle, screens: all) == 1)
     }
+
+    @Test func intrudesSkipsClearAndStraddlingWindows() {
+        let obstacle = DisplayBarObstacle(
+            displayID: 22, screenBounds: splits2, menuBarInset: 25, edge: .bottom, thickness: 32)
+        let clear = CGRect(x: 3570, y: 25, width: 1526, height: 1383)
+        let overlapping = CGRect(x: 3570, y: 25, width: 1526, height: 1415)
+        #expect(!WindowClearance.intrudes(window: clear, obstacle: obstacle, allScreens: [splits1, splits2, splits3]))
+        #expect(WindowClearance.intrudes(window: overlapping, obstacle: obstacle, allScreens: [splits1, splits2, splits3]))
+    }
+
+    @Test func intrudingPIDsPrefilterReturnsOnlyOverlappingProcesses() {
+        let screens: [(CGDirectDisplayID, CGRect)] = [(21, splits1), (22, splits2), (23, splits3)]
+        let obstacles: [CGDirectDisplayID: DisplayBarObstacle] = [
+            21: DisplayBarObstacle(displayID: 21, screenBounds: splits1, menuBarInset: 25, edge: .bottom, thickness: 32),
+            22: DisplayBarObstacle(displayID: 22, screenBounds: splits2, menuBarInset: 25, edge: .bottom, thickness: 32),
+        ]
+        let windows: [(pid: pid_t, bounds: CGRect)] = [
+            (101, CGRect(x: 2424, y: 25, width: 1146, height: 1383)), // clear on splits1
+            (102, CGRect(x: 3570, y: 25, width: 1526, height: 1415)), // overlaps bottom bar on splits2
+            (103, CGRect(x: 5096, y: 25, width: 768, height: 1415)),  // splits3 has no obstacle
+        ]
+        #expect(WindowClearance.intrudingPIDs(windows: windows, obstacles: obstacles, screens: screens) == [102])
+    }
 }

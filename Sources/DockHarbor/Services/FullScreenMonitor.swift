@@ -16,7 +16,10 @@ final class FullScreenMonitor {
     var onChange: (() -> Void)?
 
     private let windows: WindowService
+    private let queryQueue = DispatchQueue(label: "com.dockharbor.fullscreen-monitor", qos: .userInitiated)
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+    private var pendingResamples: [DispatchWorkItem] = []
+    private var requestGeneration: UInt64 = 0
     /// Displays the window sweep found a full-screen window on. The frontmost check below is
     /// immediate but sees only one app; the sweep sees every app, including one sitting full-screen
     /// on a display the user is not currently looking at.
@@ -24,7 +27,9 @@ final class FullScreenMonitor {
 
     /// The space transition animates for about a second, and AX reports the old geometry until it
     /// settles, so one sample on the notification is not enough.
-    private static let resampleDelays: [TimeInterval] = [0.4, 1.1]
+    private static let spaceChangeDelays: [TimeInterval] = [0.4, 1.1]
+    /// Coalesce rapid app switches without burning two extra AX polls after every normal activation.
+    private static let activationDebounce: TimeInterval = 0.04
 
     var requiresAccessibility: Bool { !windows.isTrusted }
 
@@ -32,14 +37,16 @@ final class FullScreenMonitor {
         self.windows = windows
 
         let center = NSWorkspace.shared.notificationCenter
-        for name: NSNotification.Name in [
-            NSWorkspace.activeSpaceDidChangeNotification,
-            NSWorkspace.didActivateApplicationNotification,
-        ] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleRefresh() }
-            })
-        }
+        observers.append(center.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRefresh(forSpaceChange: true) }
+        })
+        observers.append(center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRefresh(forSpaceChange: false) }
+        })
         refresh()
     }
 
@@ -48,12 +55,25 @@ final class FullScreenMonitor {
         for token in observers { center.removeObserver(token) }
     }
 
-    func scheduleRefresh() {
-        refresh()
-        for delay in FullScreenMonitor.resampleDelays {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+    func scheduleRefresh(forSpaceChange: Bool = true) {
+        for work in pendingResamples { work.cancel() }
+        pendingResamples.removeAll(keepingCapacity: true)
+
+        if forSpaceChange {
+            refresh()
+            for delay in FullScreenMonitor.spaceChangeDelays {
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.refresh() }
+                }
+                pendingResamples.append(work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        } else {
+            let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated { self?.refresh() }
             }
+            pendingResamples.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.activationDebounce, execute: work)
         }
     }
 
@@ -67,13 +87,32 @@ final class FullScreenMonitor {
     }
 
     func refresh() {
-        var detected = sweepDisplays
-        if let frontmost = NSWorkspace.shared.frontmostApplication,
-           let verdict = windows.focusedWindowFullScreen(pid: frontmost.processIdentifier),
-           verdict.isFullScreen {
-            detected.insert(verdict.display)
+        let generation = requestGeneration &+ 1
+        requestGeneration = generation
+        guard let frontmost = NSWorkspace.shared.frontmostApplication, windows.isTrusted else {
+            applyDetected(sweepDisplays)
+            return
         }
+        let pid = frontmost.processIdentifier
+        let displayBounds: [(CGDirectDisplayID, CGRect)] = NSScreen.screens.compactMap { screen in
+            guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
+            return (id, CGDisplayBounds(id))
+        }
+        queryQueue.async { [weak self] in
+            let verdict = WindowService.focusedWindowFullScreenOffMain(
+                pid: pid, displayBounds: displayBounds)
+            Task { @MainActor [weak self] in
+                guard let self, self.requestGeneration == generation else { return }
+                var detected = self.sweepDisplays
+                if let verdict, verdict.isFullScreen {
+                    detected.insert(verdict.display)
+                }
+                self.applyDetected(detected)
+            }
+        }
+    }
 
+    private func applyDetected(_ detected: Set<CGDirectDisplayID>) {
         guard detected != fullScreenDisplays else { return }
         fullScreenDisplays = detected
         onChange?()

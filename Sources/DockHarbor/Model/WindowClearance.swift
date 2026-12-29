@@ -86,6 +86,45 @@ enum WindowClearance {
         return screens.firstIndex { $0.contains(center) }
     }
 
+    /// Cheap geometric intrusion check so callers can skip `isSettable` / adjustment AX queries
+    /// for windows that are already clear of the bar.
+    static func intrudes(
+        window: CGRect,
+        obstacle: DisplayBarObstacle,
+        allScreens: [CGRect]
+    ) -> Bool {
+        guard window.width > 1, window.height > 1 else { return false }
+        let overlap = window.intersection(obstacle.barRect)
+        guard !overlap.isNull, overlap.width > tolerance, overlap.height > tolerance else {
+            return false
+        }
+        return !straddlesAdjacentDisplay(window: window, obstacle: obstacle, allScreens: allScreens)
+    }
+
+    /// Filters a list of `(pid, bounds)` entries (typically from `CGWindowListCopyWindowInfo`) to
+    /// only the PIDs that have at least one window geometrically intruding into a visible bar.
+    static func intrudingPIDs(
+        windows: [(pid: pid_t, bounds: CGRect)],
+        obstacles: [CGDirectDisplayID: DisplayBarObstacle],
+        screens: [(CGDirectDisplayID, CGRect)]
+    ) -> Set<pid_t> {
+        guard !obstacles.isEmpty, !screens.isEmpty else { return [] }
+        let allBounds = screens.map(\.1)
+        var result: Set<pid_t> = []
+        for entry in windows {
+            guard !result.contains(entry.pid),
+                  let ownerIndex = owningDisplay(for: entry.bounds, screens: allBounds) else {
+                continue
+            }
+            let displayID = screens[ownerIndex].0
+            guard let obstacle = obstacles[displayID] else { continue }
+            if intrudes(window: entry.bounds, obstacle: obstacle, allScreens: allBounds) {
+                result.insert(entry.pid)
+            }
+        }
+        return result
+    }
+
     /// Computes an adjusted CG-coordinate frame for `window` if it intrudes into `obstacle.barRect`,
     /// or returns `nil` when no change is needed (including when the window legitimately straddles
     /// an adjacent display past the bar edge).

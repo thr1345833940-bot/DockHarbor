@@ -692,9 +692,15 @@ final class DockModel {
     /// A normal bar press switches between raising and minimising the target window.
     /// Grouped app cells use the focused window, or their sole window when there is only one.
     func press(_ item: DockItem) {
-        if let window = item.windowReference {
+        if case .window(let ref, let window) = item.kind {
+            // `toggleWindow` already resolves and raises/minimises the target window. If it fails
+            // (stale title or timed-out app), fall back directly to activating the app instead of
+            // calling `activate(item)` which would repeat the exact same AX window resolution.
             if window.isReachable && toggleWindow?(window) == true { return }
-        } else if item.isApp, let pid = item.pid {
+            activateApp(ref, instance: item.instance)
+            return
+        }
+        if item.isApp, let pid = item.pid {
             let windows = windowsByPID[pid] ?? []
             let target = windows.count == 1 ? windows.first
                 : (item.isFrontmost ? windows.first(where: \.isFocused) : nil)
@@ -906,6 +912,7 @@ final class DockModel {
         } else {
             try? persistence.addToMediumApps(ref.url)
         }
+        IconService.shared.invalidateStamp(for: persistence.mediumAppsURL)
         rebuild()
     }
 

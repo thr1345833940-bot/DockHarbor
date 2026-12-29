@@ -41,6 +41,9 @@ final class BarContentView: NSView {
     /// rather than as buttons that have lost their labels.
     private let pinTray = PinTrayView()
     private var itemViews: [ItemView] = []
+    private var hasConfigured = false
+    private var labelWidthCache: [String: CGFloat] = [:]
+    private var labelWidthFontSize: CGFloat = 0
     private var cellLengths: [CGFloat] = []
     /// Position of each cell along the bar's long axis. Computed once per layout because the caret
     /// and the drop index both need it, and a full-width bar's trailing group breaks the assumption
@@ -146,21 +149,65 @@ final class BarContentView: NSView {
 
     // MARK: - Configuration
 
-    func configure(items: [DockItem], settings: Settings, thickness: CGFloat, scale: CGFloat) {
+    /// Reconfigures the strip, updating only the subviews whose state changed.
+    /// - Returns: `true` if layout geometry (length or item slots) may have changed.
+    @discardableResult
+    func configure(items: [DockItem], settings: Settings, thickness: CGFloat, scale: CGFloat) -> Bool {
+        let nextMetrics = BarMetrics(thickness: thickness, settings: settings)
+        let settingsChanged = !hasConfigured || self.settings != settings
+        let metricsChanged = !hasConfigured || self.metrics != nextMetrics
+        let scaleChanged = !hasConfigured || self.scale != scale
+        let itemsChanged = !hasConfigured || self.items != items
+        guard settingsChanged || metricsChanged || scaleChanged || itemsChanged else { return false }
+
+        let layoutChanged = settingsChanged || metricsChanged || scaleChanged
+            || Self.layoutSignatureDiffers(from: self.items, to: items, drawsLabels: settings.drawsLabels, fullSpan: settings.spanMode == .fullSpan)
+
         self.items = items
         self.settings = settings
         self.scale = scale
-        self.metrics = BarMetrics(thickness: thickness, settings: settings)
+        self.metrics = nextMetrics
+        hasConfigured = true
 
-        applyBackground()
-        tooltip.appearance = settings.appearance.nsAppearance
-        layer?.cornerRadius = metrics.cornerRadius
-        layer?.maskedCorners = maskedCorners(for: settings.edge)
+        if metricsChanged, labelWidthFontSize != nextMetrics.labelFontSize {
+            labelWidthCache.removeAll(keepingCapacity: true)
+            labelWidthFontSize = nextMetrics.labelFontSize
+        }
 
-        rebuildItemViews()
+        if settingsChanged || metricsChanged {
+            applyBackground()
+            tooltip.appearance = settings.appearance.nsAppearance
+            layer?.cornerRadius = metrics.cornerRadius
+            layer?.maskedCorners = maskedCorners(for: settings.edge)
+        }
+
+        rebuildItemViews(clockNeedsRefresh: settingsChanged, forceIcons: metricsChanged || scaleChanged)
         syncPulse()
-        syncClock()
-        needsLayout = true
+        if settingsChanged { syncClock() }
+        if layoutChanged { needsLayout = true }
+        return layoutChanged
+    }
+
+    private static func layoutSignatureDiffers(
+        from old: [DockItem], to new: [DockItem], drawsLabels: Bool, fullSpan: Bool
+    ) -> Bool {
+        guard old.count == new.count else { return true }
+        for (a, b) in zip(old, new) {
+            if a.id != b.id
+                || a.isRunning != b.isRunning
+                || a.isPinLauncher != b.isPinLauncher
+                || a.isSeparator != b.isSeparator
+                || a.isClock != b.isClock
+                || a.isOverflow != b.isOverflow
+                || a.isTrash != b.isTrash
+                || a.isVolume != b.isVolume {
+                return true
+            }
+            if drawsLabels && !fullSpan && a.displayName != b.displayName {
+                return true
+            }
+        }
+        return false
     }
 
     /// Length along the bar's long axis if nothing constrained it. The window controller clamps this
@@ -223,8 +270,16 @@ final class BarContentView: NSView {
         guard settings.drawsLabels, item.isTask, item.isRunning else { return minimum }
         guard settings.spanMode != .fullSpan else { return max(minimum, metrics.buttonWidth) }
 
-        let text = item.displayName as NSString
-        let textWidth = ceil(text.size(withAttributes: [.font: metrics.labelFont]).width)
+        let text = item.displayName
+        let textWidth: CGFloat
+        if let cached = labelWidthCache[text] {
+            textWidth = cached
+        } else {
+            let measured = ceil((text as NSString).size(withAttributes: [.font: metrics.labelFont]).width)
+            if labelWidthCache.count >= 512 { labelWidthCache.removeAll(keepingCapacity: true) }
+            labelWidthCache[text] = measured
+            textWidth = measured
+        }
         let wanted = metrics.horizontalPadding * 2 + metrics.iconSize + metrics.labelGap + textWidth
         return max(minimum, min(metrics.buttonWidth, wanted))
     }
@@ -337,7 +392,7 @@ final class BarContentView: NSView {
 
     // MARK: - Item views
 
-    private func rebuildItemViews() {
+    private func rebuildItemViews(clockNeedsRefresh: Bool = true, forceIcons: Bool = false) {
         // Read before the pool is reshuffled: which cell the keyboard was on, and where it stood.
         let focused = keyboardFocus.flatMap { index in
             itemViews.indices.contains(index) ? (id: itemViews[index].item.id, index: index) : nil
@@ -350,41 +405,60 @@ final class BarContentView: NSView {
         var reusable: [String: [ItemView]] = [:]
         for view in itemViews { reusable[view.item.id, default: []].append(view) }
 
+        var hierarchyChanged = false
         var next: [ItemView] = []
+        next.reserveCapacity(items.count)
+        let usesIndicatorLane = !settings.drawsLabels
         for item in items {
             let view: ItemView
+            let shouldRefreshIcon: Bool
             if let existing = reusable[item.id]?.first {
                 reusable[item.id]?.removeFirst()
+                let iconIdentityChanged = existing.item.kind != item.kind
+                    || existing.item.isMediumAppsFolder != item.isMediumAppsFolder
                 existing.item = item
                 existing.edge = settings.edge
                 existing.metrics = metrics
                 view = existing
+                shouldRefreshIcon = forceIcons || iconIdentityChanged || existing.icon == nil || existing === dropTargetView
             } else {
                 view = ItemView(item: item, edge: settings.edge, metrics: metrics)
                 view.delegate = self
                 addSubview(view)
+                hierarchyChanged = true
+                shouldRefreshIcon = true
             }
-            view.usesIndicatorLane = !settings.drawsLabels
-            view.icon = shownIcon(on: view)
+            view.usesIndicatorLane = usesIndicatorLane
+            if shouldRefreshIcon {
+                view.icon = shownIcon(on: view)
+            }
             if item.isClock {
                 view.clockStyle = settings.clockStyle
-                view.clockLines = ClockContent.lines(
-                    at: Date(), format: settings.clockFormat, isVertical: settings.edge.isVertical)
+                if view.clockLines.isEmpty || hierarchyChanged || clockNeedsRefresh {
+                    view.clockLines = ClockContent.lines(
+                        at: Date(), format: settings.clockFormat, isVertical: settings.edge.isVertical)
+                }
             }
             next.append(view)
         }
-        for orphan in reusable.values.joined() { orphan.removeFromSuperview() }
+        for orphan in reusable.values.joined() {
+            orphan.removeFromSuperview()
+            hierarchyChanged = true
+        }
         itemViews = next
         // The bar can change while the modifiers are held — an app launching is enough — and the
         // annotations have to follow the cells rather than the other way round.
         applyOverlay()
         applyProgress()
 
-        // The tray sits under the cells, the caret over them.
-        pinTray.removeFromSuperview()
-        addSubview(pinTray, positioned: .above, relativeTo: effectView)
-        caret.removeFromSuperview()
-        addSubview(caret)
+        // Only adjust z-order when subviews were actually added or removed; avoids per-refresh
+        // superview churn across every display.
+        if hierarchyChanged {
+            pinTray.removeFromSuperview()
+            addSubview(pinTray, positioned: .above, relativeTo: effectView)
+            caret.removeFromSuperview()
+            addSubview(caret)
+        }
 
         if let focused { followKeyboardFocus(from: focused) }
     }
@@ -472,7 +546,7 @@ final class BarContentView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyBackground()
-        rebuildItemViews()
+        rebuildItemViews(clockNeedsRefresh: false, forceIcons: true)
         syncPulse()
         needsLayout = true
     }

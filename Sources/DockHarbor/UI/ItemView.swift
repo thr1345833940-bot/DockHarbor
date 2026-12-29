@@ -16,19 +16,21 @@ protocol ItemViewDelegate: AnyObject {
 final class ItemView: NSView {
     weak var delegate: ItemViewDelegate?
 
-    var item: DockItem { didSet { needsDisplay = true } }
-    var edge: BarEdge { didSet { needsDisplay = true } }
-    var metrics: BarMetrics { didSet { needsDisplay = true } }
-    var icon: NSImage? { didSet { needsDisplay = true } }
-    var isDropTarget = false { didSet { needsDisplay = true } }
+    var item: DockItem { didSet { if item != oldValue { needsDisplay = true } } }
+    var edge: BarEdge { didSet { if edge != oldValue { needsDisplay = true } } }
+    var metrics: BarMetrics { didSet { if metrics != oldValue { needsDisplay = true } } }
+    var icon: NSImage? { didSet { if icon !== oldValue { needsDisplay = true } } }
+    var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
     private var scrollStep = ScrollStep()
     /// This cell has room to draw the app's name beside its icon.
-    var showsLabel = false { didSet { needsDisplay = true } }
+    var showsLabel = false { didSet { if showsLabel != oldValue { needsDisplay = true } } }
     /// Compact bars reserve a strip for the running dot. Labelled bars show running state as a
     /// button fill instead, so the lane goes away and the icons grow into it.
-    var usesIndicatorLane = true { didSet { needsDisplay = true } }
+    var usesIndicatorLane = true { didSet { if usesIndicatorLane != oldValue { needsDisplay = true } } }
     /// 0…1, driven by the strip's pulse timer. Only read when the item needs attention.
-    var attentionPhase: CGFloat = 0 { didSet { if item.needsAttention { needsDisplay = true } } }
+    var attentionPhase: CGFloat = 0 {
+        didSet { if item.needsAttention, attentionPhase != oldValue { needsDisplay = true } }
+    }
     /// Zero-based slot this cell answers to while ⌃⌥ is held; nil the rest of the time, and for
     /// cells no key addresses.
     var slotNumber: Int? { didSet { if slotNumber != oldValue { needsDisplay = true } } }
@@ -46,7 +48,21 @@ final class ItemView: NSView {
     /// AppKit numbers the buttons from zero, so the wheel is the third.
     private static let middleButton = 2
 
-    private var isHovered = false { didSet { needsDisplay = true } }
+    private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+    private var cachedLabelMeasure: (text: String, fontSize: CGFloat, height: CGFloat)?
+
+    private static let truncatingParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
+    private static let centeredClippingParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byClipping
+        return style
+    }()
     private var mouseDownPoint: NSPoint?
     private var isDragging = false
     /// Set when the drag began with ⌘ held: an explicit "move this", which must not double as
@@ -120,10 +136,18 @@ final class ItemView: NSView {
     // MARK: - Drawing
 
     /// Set by the strip: the lines the clock cell reads, already formatted for this edge.
-    var clockLines: [String] = []
-    var clockStyle: ClockStyle = .digital
+    var clockLines: [String] = [] { didSet { if clockLines != oldValue { needsDisplay = true } } }
+    var clockStyle: ClockStyle = .digital { didSet { if clockStyle != oldValue { needsDisplay = true } } }
     /// The moment the dial shows. Settable so it can be drawn at a known time and checked.
     var clockDate = Date()
+
+    /// Number of redraw invalidations requested on this cell (used by incremental-update tests).
+    private(set) var invalidationCount = 0
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        invalidationCount += 1
+        super.setNeedsDisplay(invalidRect)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         if item.isSeparator {
@@ -581,16 +605,22 @@ final class ItemView: NSView {
         let width = bounds.maxX - metrics.horizontalPadding - x
         guard width > 8 else { return }
 
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [
             .font: metrics.labelFont,
             .foregroundColor: item.isFrontmost ? NSColor.labelColor : NSColor.secondaryLabelColor,
-            .paragraphStyle: paragraph,
+            .paragraphStyle: Self.truncatingParagraphStyle,
         ]
-        let text = item.displayName as NSString
-        let height = ceil(text.size(withAttributes: attributes).height)
-        text.draw(
+        let name = item.displayName
+        let height: CGFloat
+        if let cached = cachedLabelMeasure,
+           cached.text == name, cached.fontSize == metrics.labelFontSize {
+            height = cached.height
+        } else {
+            let measured = ceil((name as NSString).size(withAttributes: attributes).height)
+            cachedLabelMeasure = (name, metrics.labelFontSize, measured)
+            height = measured
+        }
+        (name as NSString).draw(
             in: NSRect(x: x, y: bounds.midY - height / 2, width: width, height: height),
             withAttributes: attributes)
     }
@@ -600,10 +630,6 @@ final class ItemView: NSView {
     /// The time, on one line across a horizontal bar and two down a vertical one.
     private func drawDigitalClock() {
         guard !clockLines.isEmpty else { return }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byClipping
-
         // A single line gets the label's own size; two stacked lines have to share the height, so
         // they are sized from the cell rather than from the font the labels use.
         let size = clockLines.count > 1
@@ -615,7 +641,7 @@ final class ItemView: NSView {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraph,
+            .paragraphStyle: Self.centeredClippingParagraphStyle,
         ]
 
         let lineHeight = ceil(font.ascender - font.descender)

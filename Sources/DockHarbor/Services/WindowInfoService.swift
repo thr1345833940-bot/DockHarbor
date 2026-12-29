@@ -53,6 +53,9 @@ final class WindowInfoService {
 
     private let service: WindowService
     private let observer = WindowObserver()
+    private let scanQueue = DispatchQueue(label: "com.dockharbor.window-info", qos: .userInitiated)
+    private var isScanning = false
+    private var lastActivePID: pid_t?
     private var pending: DispatchWorkItem?
     private var pendingPIDs: Set<pid_t> = []
     private var pendingFullSweep = false
@@ -121,12 +124,28 @@ final class WindowInfoService {
         for name: NSNotification.Name in [
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
-            NSWorkspace.didActivateApplicationNotification,
         ] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleRefresh() }
             })
         }
+        lastActivePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        observers.append(center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let activatedPID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                .processIdentifier
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let previous = self.lastActivePID
+                self.lastActivePID = activatedPID
+                // Only refresh the app losing focus and the app gaining focus rather than sweeping
+                // every running process on every app switch.
+                if let previous { self.scheduleRefresh(pid: previous) }
+                if let activatedPID { self.scheduleRefresh(pid: activatedPID) }
+                if previous == nil && activatedPID == nil { self.scheduleRefresh() }
+            }
+        })
         // Rearranging the displays moves windows between them, and can change whether there is more
         // than one display to tell apart at all.
         screenObserver = NotificationCenter.default.addObserver(
@@ -161,7 +180,7 @@ final class WindowInfoService {
 
     /// - Parameter pid: the one app to re-read. `nil` means the set of running apps may itself
     ///   have changed, so everything is swept.
-    private func scheduleRefresh(pid: pid_t? = nil) {
+    func scheduleRefresh(pid: pid_t? = nil) {
         if let pid { pendingPIDs.insert(pid) } else { pendingFullSweep = true }
 
         pending?.cancel()
@@ -173,6 +192,7 @@ final class WindowInfoService {
     }
 
     private func flushPending() {
+        guard !isScanning else { return }
         let pids = pendingPIDs
         let full = pendingFullSweep
         pendingPIDs = []
@@ -180,45 +200,124 @@ final class WindowInfoService {
         if full { refresh() } else { refresh(pids: pids) }
     }
 
-    /// Re-reads just these apps, leaving every other app's cached windows alone.
+    private struct ScanTarget: Sendable {
+        var pid: pid_t
+        var fallbackTitle: String
+        var includeFocus: Bool
+        var includingOffSpace: Bool
+        var tracksDialogs: Bool
+    }
+
+    private func displayBoundsSnapshot() -> [(CGDirectDisplayID, CGRect)] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
+            return (id, CGDisplayBounds(id))
+        }
+    }
+
+    /// Re-reads just these apps off the main thread, leaving every other app's cached windows alone.
     func refresh(pids: Set<pid_t>) {
         guard service.isTrusted, !pids.isEmpty else { return }
+        if isScanning {
+            pendingPIDs.formUnion(pids)
+            return
+        }
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-
-        var next = windowsByPID
-        var dialogs = dialogPIDs
-        var fullScreen = fullScreenByPID
         let elsewhere = offSpacePIDs?() ?? []
         let accessory = accessoryPIDs?() ?? []
+        let defaultWindowTitle = String(
+            localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
+
+        var removed: Set<pid_t> = []
+        var ownRefs: [WindowRef]?
+        var targets: [ScanTarget] = []
         for pid in pids {
             guard let app = NSRunningApplication(processIdentifier: pid),
                   WindowInfoService.isTracked(
                     policy: app.activationPolicy, pid: pid, accessory: accessory)
             else {
-                next.removeValue(forKey: pid)
-                dialogs.remove(pid)
-                fullScreen.removeValue(forKey: pid)
+                removed.insert(pid)
                 continue
             }
             if pid == WindowService.ownPID {
-                next[pid] = service.ownWindowRefs()
-                dialogs.remove(pid)
-                fullScreen.removeValue(forKey: pid)
+                ownRefs = service.ownWindowRefs()
                 continue
             }
-
-            let windows = service.windows(
-                for: pid,
+            targets.append(ScanTarget(
+                pid: pid,
+                fallbackTitle: app.localizedName ?? defaultWindowTitle,
+                includeFocus: pid == frontmost,
                 includingOffSpace: elsewhere.contains(pid),
-                includingDisplays: wantsDisplays)
-            next[pid] = service.windowRefs(for: pid, from: windows, includeFocus: pid == frontmost)
-            record(
-                windows, for: pid, tracksDialogs: app.activationPolicy == .regular,
-                dialogs: &dialogs, fullScreen: &fullScreen)
-            observer.observe(windows: windows, for: pid)
+                tracksDialogs: app.activationPolicy == .regular))
         }
 
-        publish(next, dialogs: dialogs, fullScreen: fullScreen)
+        if targets.isEmpty {
+            var next = windowsByPID
+            var dialogs = dialogPIDs
+            var fullScreen = fullScreenByPID
+            for pid in removed {
+                next.removeValue(forKey: pid)
+                dialogs.remove(pid)
+                fullScreen.removeValue(forKey: pid)
+            }
+            if let ownRefs {
+                next[WindowService.ownPID] = ownRefs
+                dialogs.remove(WindowService.ownPID)
+                fullScreen.removeValue(forKey: WindowService.ownPID)
+            }
+            publish(next, dialogs: dialogs, fullScreen: fullScreen)
+            return
+        }
+
+        isScanning = true
+        let scanTargets = targets
+        let removedPIDs = removed
+        let ownWindowRefs = ownRefs
+        let includeDisplays = wantsDisplays
+        let displayBounds = displayBoundsSnapshot()
+        let scanner = service
+        scanQueue.async { [weak self] in
+            var results: [(ScanTarget, ProcessWindowScan)] = []
+            results.reserveCapacity(scanTargets.count)
+            for target in scanTargets {
+                let scan = scanner.scanProcessOffMain(
+                    pid: target.pid,
+                    fallbackTitle: target.fallbackTitle,
+                    includeFocus: target.includeFocus,
+                    includingOffSpace: target.includingOffSpace,
+                    includingDisplays: includeDisplays,
+                    tracksDialogs: target.tracksDialogs,
+                    displayBounds: displayBounds)
+                results.append((target, scan))
+            }
+            let completed = results
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isScanning = false
+                var next = self.windowsByPID
+                var dialogs = self.dialogPIDs
+                var fullScreen = self.fullScreenByPID
+                for pid in removedPIDs {
+                    next.removeValue(forKey: pid)
+                    dialogs.remove(pid)
+                    fullScreen.removeValue(forKey: pid)
+                }
+                if let ownWindowRefs {
+                    next[WindowService.ownPID] = ownWindowRefs
+                    dialogs.remove(WindowService.ownPID)
+                    fullScreen.removeValue(forKey: WindowService.ownPID)
+                }
+                for (target, scan) in completed {
+                    next[target.pid] = scan.refs
+                    self.recordScan(scan, for: target.pid, dialogs: &dialogs, fullScreen: &fullScreen)
+                    self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                }
+                self.publish(next, dialogs: dialogs, fullScreen: fullScreen)
+                if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
+                    self.flushPending()
+                }
+            }
+        }
     }
 
     /// Whether this app's windows are swept at all.
@@ -251,13 +350,17 @@ final class WindowInfoService {
             onChange?()
             return
         }
+        if isScanning {
+            pendingFullSweep = true
+            return
+        }
 
         let accessory = accessoryPIDs?() ?? []
         let running = NSWorkspace.shared.runningApplications.filter {
             WindowInfoService.isTracked(
                 policy: $0.activationPolicy, pid: $0.processIdentifier, accessory: accessory)
         }
-        // Observers first: `observe(windows:for:)` needs the app's observer to already exist, so a
+        // Observers first: `observe(elements:for:)` needs the app's observer to already exist, so a
         // newly launched app would otherwise go one whole refresh without per-window notifications.
         // Never ourselves: measured, `AXObserverAddNotification` on our own pid is refused with
         // `kAXErrorNotImplemented`, and we do not need it — AppKit tells us about our own windows.
@@ -265,79 +368,102 @@ final class WindowInfoService {
 
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let elsewhere = offSpacePIDs?() ?? []
-        var next: [pid_t: [WindowRef]] = [:]
-        var dialogs: Set<pid_t> = []
-        var fullScreen: [pid_t: Set<CGDirectDisplayID>] = [:]
+        let defaultWindowTitle = String(
+            localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
+
+        var preservedWindows: [pid_t: [WindowRef]] = [:]
+        var preservedDialogs: Set<pid_t> = []
+        var preservedFullScreen: [pid_t: Set<CGDirectDisplayID>] = [:]
+        var targets: [ScanTarget] = []
+
         for app in running {
             let pid = app.processIdentifier
-
-            // Accessibility will not describe our own process — see `WindowService.ownWindowRefs()`.
-            // Nothing below this line would work for us, and none of it needs to.
             if pid == WindowService.ownPID {
-                next[pid] = service.ownWindowRefs()
+                preservedWindows[pid] = service.ownWindowRefs()
                 continue
             }
-
             if let remaining = sweepsToSkip[pid], remaining > 0 {
                 sweepsToSkip[pid] = remaining - 1
-                next[pid] = windowsByPID[pid] ?? []
-                if dialogPIDs.contains(pid) { dialogs.insert(pid) }
-                fullScreen[pid] = fullScreenByPID[pid]
+                preservedWindows[pid] = windowsByPID[pid] ?? []
+                if dialogPIDs.contains(pid) { preservedDialogs.insert(pid) }
+                preservedFullScreen[pid] = fullScreenByPID[pid]
                 continue
             }
-
-            let started = Date()
-            // Fetch once and reuse: the refs are derived from the same list the observer needs to
-            // register against, and an AX sweep is the expensive part of this.
-            let windows = service.windows(
-                for: pid,
+            targets.append(ScanTarget(
+                pid: pid,
+                fallbackTitle: app.localizedName ?? defaultWindowTitle,
+                includeFocus: pid == frontmost,
                 includingOffSpace: elsewhere.contains(pid),
-                includingDisplays: wantsDisplays)
-            next[pid] = service.windowRefs(for: pid, from: windows, includeFocus: pid == frontmost)
-            record(
-                windows, for: pid, tracksDialogs: app.activationPolicy == .regular,
-                dialogs: &dialogs, fullScreen: &fullScreen)
-            observer.observe(windows: windows, for: pid)
-
-            // A timeout is slow by definition, but throttling it would mean five skipped sweeps —
-            // half a minute — before the second failed read that confirms it. The cost of not
-            // throttling is bounded by the messaging timeout itself, which is the point of having one.
-            if Date().timeIntervalSince(started) > WindowInfoService.slowApp,
-               !service.didFailToAnswer(pid: pid) {
-                sweepsToSkip[pid] = WindowInfoService.slowAppSkips
-            }
+                tracksDialogs: app.activationPolicy == .regular))
         }
 
-        publish(next, dialogs: dialogs, fullScreen: fullScreen)
+        if targets.isEmpty {
+            publish(preservedWindows, dialogs: preservedDialogs, fullScreen: preservedFullScreen)
+            return
+        }
+
+        isScanning = true
+        let scanTargets = targets
+        let baseWindows = preservedWindows
+        let baseDialogs = preservedDialogs
+        let baseFullScreen = preservedFullScreen
+        let includeDisplays = wantsDisplays
+        let displayBounds = displayBoundsSnapshot()
+        let scanner = service
+        scanQueue.async { [weak self] in
+            var results: [(ScanTarget, ProcessWindowScan)] = []
+            results.reserveCapacity(scanTargets.count)
+            for target in scanTargets {
+                let scan = scanner.scanProcessOffMain(
+                    pid: target.pid,
+                    fallbackTitle: target.fallbackTitle,
+                    includeFocus: target.includeFocus,
+                    includingOffSpace: target.includingOffSpace,
+                    includingDisplays: includeDisplays,
+                    tracksDialogs: target.tracksDialogs,
+                    displayBounds: displayBounds)
+                results.append((target, scan))
+            }
+            let completed = results
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isScanning = false
+                var next = baseWindows
+                var dialogs = baseDialogs
+                var fullScreen = baseFullScreen
+                for (target, scan) in completed {
+                    next[target.pid] = scan.refs
+                    self.recordScan(scan, for: target.pid, dialogs: &dialogs, fullScreen: &fullScreen)
+                    self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                    if scan.elapsed > WindowInfoService.slowApp, !scan.timedOut {
+                        self.sweepsToSkip[target.pid] = WindowInfoService.slowAppSkips
+                    }
+                }
+                self.publish(next, dialogs: dialogs, fullScreen: fullScreen)
+                if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
+                    self.flushPending()
+                }
+            }
+        }
     }
 
-    /// - Parameter tracksDialogs: whether this app may raise the attention highlight.
-    ///
-    ///   False for accessory apps, and the reason is a measurement: an `NSPanel` at `.floating`
-    ///   level reports its AX subrole as `AXDialog`, which is indistinguishable here from a real
-    ///   modal. Floating panels are what menu-bar agents are made of, so admitting them to the sweep
-    ///   without this guard would light up half the bar the moment the feature was switched on —
-    ///   and `AttentionService` reads "a dialog, while the app is not frontmost" as a summons.
-    ///
-    ///   Regular apps keep the behaviour they have always had. They have floating panels too, so the
-    ///   same false positive exists there in principle, but it is pre-existing, rarer, and not this
-    ///   feature's to change.
-    private func record(
-        _ windows: [AppWindow],
+    private func recordScan(
+        _ scan: ProcessWindowScan,
         for pid: pid_t,
-        tracksDialogs: Bool,
         dialogs: inout Set<pid_t>,
         fullScreen: inout [pid_t: Set<CGDirectDisplayID>]
     ) {
-        if tracksDialogs, windows.contains(where: \.isDialog) {
+        if scan.hasDialog {
             dialogs.insert(pid)
         } else {
             dialogs.remove(pid)
         }
-        let displays = service.fullScreenDisplays(among: windows)
-        if displays.isEmpty { fullScreen.removeValue(forKey: pid) } else { fullScreen[pid] = displays }
-
-        if service.didFailToAnswer(pid: pid) {
+        if scan.fullScreenDisplays.isEmpty {
+            fullScreen.removeValue(forKey: pid)
+        } else {
+            fullScreen[pid] = scan.fullScreenDisplays
+        }
+        if scan.timedOut {
             timeoutStreak[pid, default: 0] += 1
         } else {
             timeoutStreak.removeValue(forKey: pid)

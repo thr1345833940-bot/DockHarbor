@@ -54,12 +54,14 @@ final class LauncherPanelController: NSObject {
     private let layoutStore = LauncherLayoutStore()
     private var desktopSelected = true
     private var folderID: UUID?
+    private var savedDesktopScrollOrigin = NSPoint.zero
     private var menuDepth = 0
     private var modalDepth = 0
     private var pendingCatalog = false
     private var isLayingOut = false
     private var listSource: AppsMenuSource = .allApps
     private var rememberedSize = NSSize(width: 740, height: 550)
+    private var persistedSize = NSSize(width: 740, height: 550)
     private var centerPanel = false
     private let footerButton = NSButton()
     private let powerBar = NSStackView()
@@ -93,7 +95,10 @@ final class LauncherPanelController: NSObject {
         buildPanel()
         if let saved = UserDefaults.standard.string(forKey: "launcherPanelSize") {
             let size = NSSizeFromString(saved)
-            if size.width >= 320 && size.height >= 280 { rememberedSize = size }
+            if size.width >= 320 && size.height >= 280 {
+                rememberedSize = size
+                persistedSize = size
+            }
         }
         centerPanel = UserDefaults.standard.bool(forKey: "launcherPanelCentered")
         catalog.configure(extraPaths: layoutStore.layout.extraScanPaths)
@@ -133,17 +138,20 @@ final class LauncherPanelController: NSObject {
         self.anchorScreen = screen
         self.onDismiss = onDismiss
 
+        let needsScrollReset = !desktopSelected || folderID != nil || !searchField.stringValue.isEmpty
         searchField.stringValue = ""
         desktopSelected = true
         folderID = nil
+        savedDesktopScrollOrigin = .zero
         listSource = source
         tabs.selectedSegment = 0
         searchField.placeholderString = String(localized: "Search \(AppsMenuSource.allApps.title)")
-        // Next time this opens, the list should be current.
-        catalog.refreshIfStale(maxAge: 0)
+        // Directory changes arrive via FSEvents (`AppDirectoryMonitor`); use the default staleness
+        // window here instead of forcing a full disk rescan on every panel open.
+        catalog.refreshIfStale()
         reconcileLayout()
         reload()
-        scrollToTop()
+        if needsScrollReset { scrollToTop() }
 
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front == .current ? handedOver : front
@@ -157,6 +165,7 @@ final class LauncherPanelController: NSObject {
 
     func close(didLaunch: Bool = false) {
         guard panel.isVisible else { return }
+        persistPanelSizeIfNeeded()
         isTearingDown = true
         grid.cancelDrag()
         panel.orderOut(nil)
@@ -220,12 +229,6 @@ final class LauncherPanelController: NSObject {
     private func reload() {
         guard !grid.isDragging else { pendingCatalog = true; return }
         let searchActive = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let entries = entries()
-        let sections = LauncherContent.sections(
-            source: searchActive ? .allApps : listSource, entries: entries, query: searchField.stringValue)
-        rows = sections.flatMap { section in
-            (section.title.map { [Row.header($0)] } ?? []) + section.entries.map(Row.app)
-        }
         tabs.selectedSegment = desktopSelected ? 0 : 1
         powerBar.isHidden = !showsSystemItems
         powerBarHeight?.constant = showsSystemItems ? Self.powerHeight : 0
@@ -245,6 +248,12 @@ final class LauncherPanelController: NSObject {
             emptyLabel.stringValue = String(localized: "Add apps from All Apps or use the desktop menu.")
             emptyLabel.isHidden = !layout.items.isEmpty || folderID != nil
         } else {
+            let entries = entries()
+            let sections = LauncherContent.sections(
+                source: searchActive ? .allApps : listSource, entries: entries, query: searchField.stringValue)
+            rows = sections.flatMap { section in
+                (section.title.map { [Row.header($0)] } ?? []) + section.entries.map(Row.app)
+            }
             emptyLabel.stringValue = emptyMessage
             emptyLabel.isHidden = !rows.isEmpty
             tableView.reloadData()
@@ -260,7 +269,11 @@ final class LauncherPanelController: NSObject {
     }
 
     private func scrollToTop() {
-        scrollView.contentView.scroll(to: .zero)
+        scrollTo(.zero)
+    }
+
+    private func scrollTo(_ origin: NSPoint) {
+        scrollView.contentView.scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         scrollView.contentView.needsDisplay = true
     }
@@ -269,8 +282,20 @@ final class LauncherPanelController: NSObject {
         guard showingDesktop, !grid.isDragging else { return }
         panel.contentView?.layoutSubtreeIfNeeded()
         let size = scrollView.contentSize
-        grid.configure(items: layoutStore.layout.items, catalog: catalog.entries,
-                       folderID: folderID, width: max(1, size.width), height: size.height)
+        let visibleY = folderID != nil ? savedDesktopScrollOrigin.y : 0
+        grid.configure(
+            items: layoutStore.layout.items,
+            catalog: catalog.entries,
+            folderID: folderID,
+            width: max(1, size.width),
+            height: size.height,
+            visibleOriginY: visibleY)
+    }
+
+    private func persistPanelSizeIfNeeded() {
+        guard rememberedSize != persistedSize else { return }
+        persistedSize = rememberedSize
+        UserDefaults.standard.set(NSStringFromSize(rememberedSize), forKey: "launcherPanelSize")
     }
 
     private func reconcileLayout() {
@@ -665,8 +690,11 @@ extension LauncherPanelController: NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         guard !isLayingOut else { return }
         rememberedSize = panel.frame.size
-        UserDefaults.standard.set(NSStringFromSize(rememberedSize), forKey: "launcherPanelSize")
         refreshGrid()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        persistPanelSizeIfNeeded()
     }
 }
 
@@ -852,15 +880,18 @@ private extension LauncherPanelController {
     }
 
     func openFolder(_ id: UUID) {
+        if folderID == nil && showingDesktop {
+            savedDesktopScrollOrigin = scrollView.contentView.bounds.origin
+        }
         folderID = id
         reload()
-        scrollToTop()
     }
 
     @objc func backToDesktop() {
+        let restore = savedDesktopScrollOrigin
         folderID = nil
         reload()
-        scrollToTop()
+        scrollTo(restore)
     }
 
     func openDesktopApp(_ app: LauncherApplication) {

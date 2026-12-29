@@ -26,6 +26,9 @@ final class SpaceWindowService {
     private var poll: Poll?
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+    private let scanQueue = DispatchQueue(label: "com.dockharbor.space-windows", qos: .utility)
+    private var isScanning = false
+    private var needsRescan = false
 
     /// A window on another Space cannot change without a Space change or an app doing something, so
     /// this is a slow safety net rather than the primary signal.
@@ -63,11 +66,28 @@ final class SpaceWindowService {
     }
 
     func refresh() {
-        let next = SpaceWindowService.scan(
-            displays: NSScreen.screens.map(\.frame.size), excluding: ownPID)
-        guard next != countsByPID else { return }
-        countsByPID = next
-        onChange?()
+        if isScanning {
+            needsRescan = true
+            return
+        }
+        isScanning = true
+        let displays = NSScreen.screens.map(\.frame.size)
+        let excluded = ownPID
+        scanQueue.async { [weak self] in
+            let next = SpaceWindowService.scan(displays: displays, excluding: excluded)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isScanning = false
+                if next != self.countsByPID {
+                    self.countsByPID = next
+                    self.onChange?()
+                }
+                if self.needsRescan {
+                    self.needsRescan = false
+                    self.refresh()
+                }
+            }
+        }
     }
 
     /// - Parameter displays: the sizes a full-screen window could have taken.

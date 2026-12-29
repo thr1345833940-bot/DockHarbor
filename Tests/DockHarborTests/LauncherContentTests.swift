@@ -151,3 +151,13 @@ private let productivity = AppCategory(title: "Productivity")
     let recents = RecentAppsService(persistence: Persistence(directory: directory))
     #expect(!recents.entries().isEmpty)
 }
+
+@Test func preheatedPinyinSearchMatchesConsistently() async {
+    let entries = [entry("微信"), entry("网易有道翻译"), entry("Visual Studio Code")]
+    LauncherContent.preheatSearchIndex(for: entries)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(LauncherContent.matches(in: entries, query: "wx").map(\.name) == ["微信"])
+    #expect(LauncherContent.matches(in: entries, query: "weixin").map(\.name) == ["微信"])
+    #expect(LauncherContent.matches(in: entries, query: "wyydfy").map(\.name) == ["网易有道翻译"])
+    #expect(LauncherContent.matches(in: entries, query: "vsc").map(\.name) == ["Visual Studio Code"])
+}

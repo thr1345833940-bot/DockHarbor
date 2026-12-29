@@ -4,6 +4,9 @@ import ApplicationServices
 /// Keeps ordinary application windows clear of persistently visible DockHarbor bars across every
 /// display — including secondary monitors and Splits virtual screens where macOS's single system
 /// Dock cannot reserve `visibleFrame` space.
+///
+/// All cross-process Accessibility IPC and `CGWindowList` pre-filtering run on a dedicated serial
+/// utility queue so slow or unresponsive third-party apps can never stall the main thread.
 @MainActor
 final class WindowClearanceService {
     var isEnabled = true {
@@ -17,34 +20,28 @@ final class WindowClearanceService {
     var obstacles: [CGDirectDisplayID: DisplayBarObstacle] = [:] {
         didSet {
             guard obstacles != oldValue else { return }
-            refusalBackoff.removeAll()
+            let nextGeneration = obstacleGeneration &+ 1
+            obstacleGeneration = nextGeneration
+            worker.resetBackoff()
             syncPoll()
             if isEnabled && !obstacles.isEmpty { scheduleFullSweep() }
         }
     }
 
-    private struct WindowKey: Hashable {
-        var pid: pid_t
-        var elementHash: CFHashCode
-    }
-
-    private struct RefusalRecord {
-        var frame: CGRect
-        var recordedAt: Date
-    }
-
     private var pendingPIDs: Set<pid_t> = []
     private var pendingFullSweep = false
     private var pendingWork: DispatchWorkItem?
-    private var refusalBackoff: [WindowKey: RefusalRecord] = [:]
+    private var isWorkerRunning = false
+    private var obstacleGeneration: UInt64 = 0
     private var poll: Poll?
+
+    private let worker = Worker()
 
     private static let debounce: TimeInterval = 0.12
     private static let dragRetryDelay: TimeInterval = 0.16
     /// Periodic safety net for apps (e.g. some Electron builds) that omit move/resize AX events.
-    private static let pollInterval: TimeInterval = 2.5
-    /// Avoid thrashing windows whose minimum height/width prevents fitting inside the work area.
-    private static let refusalCooldown: TimeInterval = 10.0
+    /// Uses `CGWindowList` geometric pre-filtering off the main thread so idle sweeps do zero AX IPC.
+    private static let pollInterval: TimeInterval = 4.0
 
     func noteGeometryChange(pid: pid_t) {
         guard isEnabled, !obstacles.isEmpty, pid != WindowService.ownPID else { return }
@@ -100,184 +97,340 @@ final class WindowClearanceService {
             scheduleFlush(delay: Self.dragRetryDelay)
             return
         }
+        // Coalesce while a background pass is already in flight; completion will re-flush.
+        guard !isWorkerRunning else { return }
 
         let full = pendingFullSweep
-        let pids: [pid_t]
-        if full {
-            pids = NSWorkspace.shared.runningApplications
-                .filter { $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated }
-                .map(\.processIdentifier)
-        } else {
-            pids = Array(pendingPIDs)
-        }
+        let requestedPIDs = pendingPIDs
         pendingPIDs.removeAll()
         pendingFullSweep = false
 
-        enforce(pids: pids)
-    }
+        let eligiblePIDs = Set(
+            NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated }
+                .map(\.processIdentifier)
+                .filter { $0 != WindowService.ownPID }
+        )
+        guard !eligiblePIDs.isEmpty else { return }
 
-    private func enforce(pids: [pid_t]) {
-        let screens = NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, CGRect)? in
+        let screens: [(CGDirectDisplayID, CGRect)] = NSScreen.screens.compactMap { screen in
             guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
             return (id, CGDisplayBounds(id))
         }
-        let allBounds = screens.map(\.1)
-        guard !allBounds.isEmpty else { return }
+        guard !screens.isEmpty else { return }
 
-        let now = Date()
-        // Drop expired refusal entries so a window moved later is checked fresh.
-        refusalBackoff = refusalBackoff.filter { now.timeIntervalSince($0.value.recordedAt) < Self.refusalCooldown }
+        let snapshot = WorkRequest(
+            fullSweep: full,
+            requestedPIDs: requestedPIDs.intersection(eligiblePIDs),
+            eligiblePIDs: eligiblePIDs,
+            screens: screens,
+            obstacles: obstacles,
+            generation: obstacleGeneration)
 
-        for pid in pids where pid != WindowService.ownPID {
-            guard let app = NSRunningApplication(processIdentifier: pid),
-                  app.activationPolicy == .regular, !app.isHidden, !app.isTerminated else { continue }
-            enforce(pid: pid, screens: screens, allBounds: allBounds, now: now)
-        }
-    }
-
-    private func enforce(
-        pid: pid_t,
-        screens: [(CGDirectDisplayID, CGRect)],
-        allBounds: [CGRect],
-        now: Date
-    ) {
-        let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
-
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
-              let elements = value as? [AXUIElement] else { return }
-
-        for element in elements {
-            AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
-            guard stringAttribute(element, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-                  boolAttribute(element, kAXMinimizedAttribute) != true,
-                  boolAttribute(element, "AXFullScreen") != true,
-                  let origin = pointAttribute(element, kAXPositionAttribute),
-                  let size = sizeAttribute(element, kAXSizeAttribute)
-            else { continue }
-
-            let current = CGRect(origin: origin, size: size)
-            guard let ownerIndex = WindowClearance.owningDisplay(for: current, screens: allBounds) else {
-                continue
-            }
-            let displayID = screens[ownerIndex].0
-            guard let obstacle = obstacles[displayID] else { continue }
-
-            let canMove = isSettable(element, kAXPositionAttribute)
-            let canResize = isSettable(element, kAXSizeAttribute)
-            guard canMove || canResize else { continue }
-
-            guard let target = WindowClearance.adjustedFrame(
-                window: current, obstacle: obstacle, allScreens: allBounds, canResize: canResize)
-            else { continue }
-
-            let key = WindowKey(pid: pid, elementHash: CFHash(element))
-            if let prior = refusalBackoff[key], rectsClose(prior.frame, current, tolerance: 2) {
-                continue
-            }
-
-            apply(target: target, current: current, element: element, obstacle: obstacle,
-                  canMove: canMove, canResize: canResize)
-
-            // Verify whether the app honored the change; if it stayed at the same frame (e.g. min
-            // window size larger than available space), back off temporarily.
-            if let afterOrigin = pointAttribute(element, kAXPositionAttribute),
-               let afterSize = sizeAttribute(element, kAXSizeAttribute) {
-                let after = CGRect(origin: afterOrigin, size: afterSize)
-                if rectsClose(after, current, tolerance: 2) {
-                    refusalBackoff[key] = RefusalRecord(frame: current, recordedAt: now)
-                } else {
-                    refusalBackoff.removeValue(forKey: key)
+        isWorkerRunning = true
+        let worker = self.worker
+        worker.run(snapshot) { [weak self] needsDragRetry in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isWorkerRunning = false
+                if needsDragRetry {
+                    if snapshot.fullSweep {
+                        self.pendingFullSweep = true
+                    } else {
+                        self.pendingPIDs.formUnion(snapshot.requestedPIDs)
+                    }
+                    self.scheduleFlush(delay: Self.dragRetryDelay)
+                } else if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
+                    self.scheduleFlush(delay: Self.debounce)
                 }
             }
         }
     }
 
-    private func apply(
-        target: CGRect,
-        current: CGRect,
-        element: AXUIElement,
-        obstacle: DisplayBarObstacle,
-        canMove: Bool,
-        canResize: Bool
-    ) {
-        let needsMove = canMove && (abs(target.origin.x - current.origin.x) > 1
-            || abs(target.origin.y - current.origin.y) > 1)
-        let needsResize = canResize && (abs(target.size.width - current.size.width) > 1
-            || abs(target.size.height - current.size.height) > 1)
+    // MARK: - Background worker
 
-        if needsMove { setPoint(target.origin, on: element) }
-        if needsResize { setSize(target.size, on: element) }
+    private struct WorkRequest: Sendable {
+        var fullSweep: Bool
+        var requestedPIDs: Set<pid_t>
+        var eligiblePIDs: Set<pid_t>
+        var screens: [(CGDirectDisplayID, CGRect)]
+        var obstacles: [CGDirectDisplayID: DisplayBarObstacle]
+        var generation: UInt64
+    }
 
-        // If macOS pushed a shifted window back down under a menu bar, trim its height instead.
-        if obstacle.edge == .bottom, needsMove, canResize,
-           let actualOrigin = pointAttribute(element, kAXPositionAttribute),
-           let actualSize = sizeAttribute(element, kAXSizeAttribute),
-           actualOrigin.y + actualSize.height > obstacle.workArea.maxY + WindowClearance.tolerance {
-            let trimmed = CGSize(
-                width: actualSize.width,
-                height: max(1, (obstacle.workArea.maxY - actualOrigin.y).rounded(.down)))
-            setSize(trimmed, on: element)
+    private final class Worker: @unchecked Sendable {
+        private struct WindowKey: Hashable {
+            var pid: pid_t
+            var elementHash: CFHashCode
         }
-    }
 
-    private func rectsClose(_ a: CGRect, _ b: CGRect, tolerance: CGFloat) -> Bool {
-        abs(a.origin.x - b.origin.x) <= tolerance
-            && abs(a.origin.y - b.origin.y) <= tolerance
-            && abs(a.size.width - b.size.width) <= tolerance
-            && abs(a.size.height - b.size.height) <= tolerance
-    }
-
-    // MARK: - AX helpers
-
-    private func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
-        var settable = DarwinBoolean(false)
-        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success
-            && settable.boolValue
-    }
-
-    private func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
+        private struct RefusalRecord {
+            var frame: CGRect
+            var recordedAt: Date
         }
-        return value as? String
-    }
 
-    private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-              let value else { return nil }
-        if CFGetTypeID(value) == CFBooleanGetTypeID() { return CFBooleanGetValue((value as! CFBoolean)) }
-        return (value as? NSNumber)?.boolValue
-    }
+        private let queue = DispatchQueue(label: "com.dockharbor.window-clearance", qos: .utility)
+        private var refusalBackoff: [WindowKey: RefusalRecord] = [:]
+        private var slowAppBackoff: [pid_t: Date] = [:]
 
-    private func pointAttribute(_ element: AXUIElement, _ attribute: String) -> CGPoint? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-              let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID() else { return nil }
-        var point = CGPoint.zero
-        return AXValueGetValue(axValue as! AXValue, .cgPoint, &point) ? point : nil
-    }
+        /// Avoid thrashing windows whose minimum height/width prevents fitting inside the work area.
+        private static let refusalCooldown: TimeInterval = 10.0
+        /// Back off slow/unresponsive apps on safety sweeps so one hung process never starves others.
+        private static let slowAppThreshold: TimeInterval = 0.10
+        private static let slowAppCooldown: TimeInterval = 15.0
 
-    private func sizeAttribute(_ element: AXUIElement, _ attribute: String) -> CGSize? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-              let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID() else { return nil }
-        var size = CGSize.zero
-        return AXValueGetValue(axValue as! AXValue, .cgSize, &size) ? size : nil
-    }
+        func resetBackoff() {
+            queue.async { [weak self] in
+                self?.refusalBackoff.removeAll()
+                self?.slowAppBackoff.removeAll()
+            }
+        }
 
-    private func setPoint(_ point: CGPoint, on element: AXUIElement) {
-        var mutable = point
-        guard let value = AXValueCreate(.cgPoint, &mutable) else { return }
-        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
-    }
+        func run(_ request: WorkRequest, completion: @escaping @Sendable (Bool) -> Void) {
+            queue.async { [weak self] in
+                guard let self else { completion(false); return }
+                let dragInterrupted = self.process(request)
+                completion(dragInterrupted)
+            }
+        }
 
-    private func setSize(_ size: CGSize, on element: AXUIElement) {
-        var mutable = size
-        guard let value = AXValueCreate(.cgSize, &mutable) else { return }
-        AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+        private func process(_ request: WorkRequest) -> Bool {
+            let now = Date()
+            refusalBackoff = refusalBackoff.filter { now.timeIntervalSince($0.value.recordedAt) < Self.refusalCooldown }
+            slowAppBackoff = slowAppBackoff.filter { $0.value > now }
+
+            let targetPIDs: Set<pid_t>
+            if request.fullSweep {
+                // Zero-IPC geometric pre-filter: only query AX for PIDs that currently have an
+                // onscreen layer-0 window overlapping one of our visible bar obstacles.
+                let onscreen = Self.onscreenLayer0Windows(eligiblePIDs: request.eligiblePIDs)
+                var intruding = WindowClearance.intrudingPIDs(
+                    windows: onscreen,
+                    obstacles: request.obstacles,
+                    screens: request.screens)
+                intruding.formUnion(request.requestedPIDs)
+                targetPIDs = intruding
+            } else {
+                targetPIDs = request.requestedPIDs
+            }
+
+            guard !targetPIDs.isEmpty else { return false }
+
+            let allBounds = request.screens.map(\.1)
+            var dragInterrupted = false
+
+            for pid in targetPIDs {
+                if request.fullSweep, let until = slowAppBackoff[pid], until > now {
+                    continue
+                }
+                if Self.isPrimaryMouseButtonDown() {
+                    dragInterrupted = true
+                    break
+                }
+                let started = ProcessInfo.processInfo.systemUptime
+                let outcome = enforce(
+                    pid: pid,
+                    screens: request.screens,
+                    allBounds: allBounds,
+                    obstacles: request.obstacles,
+                    now: now)
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                if outcome.timedOut || elapsed > Self.slowAppThreshold {
+                    slowAppBackoff[pid] = now.addingTimeInterval(Self.slowAppCooldown)
+                }
+                if outcome.dragInterrupted {
+                    dragInterrupted = true
+                    break
+                }
+            }
+            return dragInterrupted
+        }
+
+        private func enforce(
+            pid: pid_t,
+            screens: [(CGDirectDisplayID, CGRect)],
+            allBounds: [CGRect],
+            obstacles: [CGDirectDisplayID: DisplayBarObstacle],
+            now: Date
+        ) -> (timedOut: Bool, dragInterrupted: Bool) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
+
+            var value: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
+            if status == .cannotComplete { return (true, false) }
+            guard status == .success, let elements = value as? [AXUIElement] else {
+                return (false, false)
+            }
+
+            for element in elements {
+                AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
+                guard let origin = pointAttribute(element, kAXPositionAttribute),
+                      let size = sizeAttribute(element, kAXSizeAttribute)
+                else { continue }
+
+                let current = CGRect(origin: origin, size: size)
+                guard let ownerIndex = WindowClearance.owningDisplay(for: current, screens: allBounds) else {
+                    continue
+                }
+                let displayID = screens[ownerIndex].0
+                guard let obstacle = obstacles[displayID] else { continue }
+
+                // Reject non-intruding windows before asking subrole/minimized/fullScreen/settable.
+                guard WindowClearance.intrudes(window: current, obstacle: obstacle, allScreens: allBounds) else {
+                    continue
+                }
+
+                guard stringAttribute(element, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+                      boolAttribute(element, kAXMinimizedAttribute) != true,
+                      boolAttribute(element, "AXFullScreen") != true
+                else { continue }
+
+                let key = WindowKey(pid: pid, elementHash: CFHash(element))
+                if let prior = refusalBackoff[key], rectsClose(prior.frame, current, tolerance: 2) {
+                    continue
+                }
+
+                let canMove = isSettable(element, kAXPositionAttribute)
+                let canResize = isSettable(element, kAXSizeAttribute)
+                guard canMove || canResize else { continue }
+
+                guard let target = WindowClearance.adjustedFrame(
+                    window: current, obstacle: obstacle, allScreens: allBounds, canResize: canResize)
+                else { continue }
+
+                // Re-verify drag state right before mutating window geometry so background reads
+                // cannot race against a drag gesture that began mid-sweep.
+                if Self.isPrimaryMouseButtonDown() {
+                    return (false, true)
+                }
+
+                apply(target: target, current: current, element: element, obstacle: obstacle,
+                      canMove: canMove, canResize: canResize)
+
+                // Verify whether the app honored the change; if it stayed at the same frame (e.g. min
+                // window size larger than available space), back off temporarily.
+                if let afterOrigin = pointAttribute(element, kAXPositionAttribute),
+                   let afterSize = sizeAttribute(element, kAXSizeAttribute) {
+                    let after = CGRect(origin: afterOrigin, size: afterSize)
+                    if rectsClose(after, current, tolerance: 2) {
+                        refusalBackoff[key] = RefusalRecord(frame: current, recordedAt: now)
+                    } else {
+                        refusalBackoff.removeValue(forKey: key)
+                    }
+                }
+            }
+            return (false, false)
+        }
+
+        private static func onscreenLayer0Windows(eligiblePIDs: Set<pid_t>) -> [(pid: pid_t, bounds: CGRect)] {
+            let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+            guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+                return []
+            }
+            var result: [(pid: pid_t, bounds: CGRect)] = []
+            for entry in list {
+                guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                      let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                      eligiblePIDs.contains(pid),
+                      let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: dict),
+                      bounds.width > 1, bounds.height > 1
+                else { continue }
+                result.append((pid, bounds))
+            }
+            return result
+        }
+
+        private static func isPrimaryMouseButtonDown() -> Bool {
+            CGEventSource.buttonState(.combinedSessionState, button: .left)
+        }
+
+        private func apply(
+            target: CGRect,
+            current: CGRect,
+            element: AXUIElement,
+            obstacle: DisplayBarObstacle,
+            canMove: Bool,
+            canResize: Bool
+        ) {
+            let needsMove = canMove && (abs(target.origin.x - current.origin.x) > 1
+                || abs(target.origin.y - current.origin.y) > 1)
+            let needsResize = canResize && (abs(target.size.width - current.size.width) > 1
+                || abs(target.size.height - current.size.height) > 1)
+
+            if needsMove { setPoint(target.origin, on: element) }
+            if needsResize { setSize(target.size, on: element) }
+
+            // If macOS pushed a shifted window back down under a menu bar, trim its height instead.
+            if obstacle.edge == .bottom, needsMove, canResize,
+               let actualOrigin = pointAttribute(element, kAXPositionAttribute),
+               let actualSize = sizeAttribute(element, kAXSizeAttribute),
+               actualOrigin.y + actualSize.height > obstacle.workArea.maxY + WindowClearance.tolerance {
+                let trimmed = CGSize(
+                    width: actualSize.width,
+                    height: max(1, (obstacle.workArea.maxY - actualOrigin.y).rounded(.down)))
+                setSize(trimmed, on: element)
+            }
+        }
+
+        private func rectsClose(_ a: CGRect, _ b: CGRect, tolerance: CGFloat) -> Bool {
+            abs(a.origin.x - b.origin.x) <= tolerance
+                && abs(a.origin.y - b.origin.y) <= tolerance
+                && abs(a.size.width - b.size.width) <= tolerance
+                && abs(a.size.height - b.size.height) <= tolerance
+        }
+
+        // MARK: - AX helpers
+
+        private func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
+            var settable = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success
+                && settable.boolValue
+        }
+
+        private func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+                return nil
+            }
+            return value as? String
+        }
+
+        private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+                  let value else { return nil }
+            if CFGetTypeID(value) == CFBooleanGetTypeID() { return CFBooleanGetValue((value as! CFBoolean)) }
+            return (value as? NSNumber)?.boolValue
+        }
+
+        private func pointAttribute(_ element: AXUIElement, _ attribute: String) -> CGPoint? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+                  let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID() else { return nil }
+            var point = CGPoint.zero
+            return AXValueGetValue(axValue as! AXValue, .cgPoint, &point) ? point : nil
+        }
+
+        private func sizeAttribute(_ element: AXUIElement, _ attribute: String) -> CGSize? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+                  let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID() else { return nil }
+            var size = CGSize.zero
+            return AXValueGetValue(axValue as! AXValue, .cgSize, &size) ? size : nil
+        }
+
+        private func setPoint(_ point: CGPoint, on element: AXUIElement) {
+            var mutable = point
+            guard let value = AXValueCreate(.cgPoint, &mutable) else { return }
+            AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+        }
+
+        private func setSize(_ size: CGSize, on element: AXUIElement) {
+            var mutable = size
+            guard let value = AXValueCreate(.cgSize, &mutable) else { return }
+            AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+        }
     }
 }

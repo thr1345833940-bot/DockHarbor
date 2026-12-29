@@ -64,23 +64,27 @@ final class WindowObserver {
     /// until the messaging timeout — and a closed window is exactly the case that triggers a
     /// refresh. Registrations on a destroyed element die with it, so there is nothing to clean up.
     func observe(windows: [AppWindow], for pid: pid_t) {
+        observe(elements: windows.map(\.element), for: pid)
+    }
+
+    func observe(elements: [AXUIElement], for pid: pid_t) {
         guard let observer = observers[pid] else { return }
 
         let known = observedWindows[pid] ?? []
-        let unwatched = windows.filter { window in
-            !known.contains { CFEqual($0, window.element) }
+        let unwatched = elements.filter { element in
+            !known.contains { CFEqual($0, element) }
         }
         guard !unwatched.isEmpty else { return }
 
         let context = UnsafeMutableRawPointer(bitPattern: Int(pid))
-        for window in unwatched {
-            AXUIElementSetMessagingTimeout(window.element, WindowService.messagingTimeout)
+        for element in unwatched {
+            AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
             for name in WindowObserver.windowNotifications {
-                AXObserverAddNotification(observer, window.element, name as CFString, context)
+                AXObserverAddNotification(observer, element, name as CFString, context)
             }
         }
         // Only the windows still open are worth remembering; the rest can never match again.
-        observedWindows[pid] = windows.map(\.element)
+        observedWindows[pid] = elements
     }
 
     func stopAll() {

@@ -830,3 +830,45 @@ private func strip(_ items: [DockItem], settings: Settings, width: CGFloat) -> (
     #expect(trash.frame.minY >= clock.frame.maxY - 0.5)
     #expect(trash.frame.maxY < view.bounds.midY)
 }
+
+@MainActor
+@Test func focusOnlyChangeDirtiesOnlyAffectedCellsWithoutRelayout() {
+    var settings = smallSettings()
+    settings.itemStyle = .expanded
+    settings.spanMode = .fullSpan
+    settings.showAppsMenu = false
+    settings.showTrash = false
+
+    let url = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+    let initialItems = (0..<3).map { index in
+        DockItem(
+            kind: .app(AppRef(bundleID: "test.diff.\(index)", url: url, name: "App \(index)")),
+            isPinned: true,
+            isRunning: true,
+            isFrontmost: index == 0)
+    }
+
+    let view = BarContentView()
+    #expect(view.configure(items: initialItems, settings: settings, thickness: 32, scale: 2))
+    view.frame = NSRect(x: 0, y: 0, width: 900, height: 32)
+    view.layoutSubtreeIfNeeded()
+
+    let cells = view.subviews.compactMap { $0 as? ItemView }
+    #expect(cells.count == 3)
+    let baseline = cells.map(\.invalidationCount)
+
+    // Identical reconfigure must be a complete no-op.
+    #expect(!view.configure(items: initialItems, settings: settings, thickness: 32, scale: 2))
+    #expect(cells.map(\.invalidationCount) == baseline)
+
+    // Switching focus from cell 0 to cell 1 must invalidate only cells 0 and 1, leaving cell 2
+    // untouched and avoiding a full bar relayout.
+    var updated = initialItems
+    updated[0].isFrontmost = false
+    updated[1].isFrontmost = true
+    let layoutChanged = view.configure(items: updated, settings: settings, thickness: 32, scale: 2)
+    #expect(!layoutChanged)
+    #expect(cells[0].invalidationCount == baseline[0] + 1)
+    #expect(cells[1].invalidationCount == baseline[1] + 1)
+    #expect(cells[2].invalidationCount == baseline[2])
+}

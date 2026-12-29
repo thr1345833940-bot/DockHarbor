@@ -216,3 +216,46 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
         at: NSPoint(x: 140, y: 50), in: targets, excluding: b, spacing: 6)
     #expect(selfHit == nil)
 }
+
+@MainActor
+@Test func launcherGridReusesTileViewsAcrossWidthChangesAndFolderToggles() {
+    let entries = ["A", "B", "C", "D"].map { launcherEntry($0, bundleID: "test.\($0)") }
+    let apps = entries.map(LauncherApplication.init)
+    let folder = LauncherFolder(title: "Group", style: .compact1x1, apps: Array(apps.prefix(2)))
+    let items: [LauncherItem] = [.folder(folder), .app(apps[2]), .app(apps[3])]
+
+    let grid = LauncherGridView(frame: .zero)
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 720, height: 380)
+    let initialTiles = grid.subviews
+    #expect(initialTiles.count == 3)
+
+    // Resizing the panel updates frames while reusing the exact same NSView instances.
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 520, height: 380)
+    #expect(grid.subviews.count == 3)
+    for (before, after) in zip(initialTiles, grid.subviews) {
+        #expect(before === after)
+    }
+
+    // Opening a folder reparents the root tiles into the background layer without rebuilding them.
+    grid.configure(items: items, catalog: entries, folderID: folder.id, width: 520, height: 380, visibleOriginY: 40)
+    #expect(grid.subviews.count == 2)
+    let backgroundTiles = grid.subviews[0].subviews
+    #expect(backgroundTiles.count == 3)
+    for (before, after) in zip(initialTiles, backgroundTiles) {
+        #expect(before === after)
+    }
+
+    // Closing the folder restores the exact same tile instances back onto the grid root.
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 520, height: 380)
+    #expect(grid.subviews.count == 3)
+    for (before, after) in zip(initialTiles, grid.subviews) {
+        #expect(before === after)
+    }
+}
+
+@Test func folderDropOutsideRequiresArmedConfirmation() {
+    #expect(!LauncherGridView.shouldDropOutsideFolder(folderOpen: true, pointInsideFolder: false, outsideArmed: false))
+    #expect(LauncherGridView.shouldDropOutsideFolder(folderOpen: true, pointInsideFolder: false, outsideArmed: true))
+    #expect(!LauncherGridView.shouldDropOutsideFolder(folderOpen: true, pointInsideFolder: true, outsideArmed: true))
+    #expect(!LauncherGridView.shouldDropOutsideFolder(folderOpen: false, pointInsideFolder: false, outsideArmed: true))
+}

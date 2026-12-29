@@ -173,11 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.toggleWindow = { [weak self] reference in
             guard let self, self.windows.toggleWindow(reference) else { return false }
             let pid = reference.pid
-            // Refresh asynchronously so the click finishes immediately instead of blocking on a
-            // second synchronous AX sweep on the main thread.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.windowInfo.refresh(pids: [pid])
-            }
+            // Coalesce with any incoming `didActivateApplicationNotification` instead of firing
+            // a redundant per-PID AX refresh on the main thread.
+            self.windowInfo.scheduleRefresh(pid: pid)
             return true
         }
         model.closeWindow = { [weak self] reference in self?.windows.closeWindow(reference) ?? false }

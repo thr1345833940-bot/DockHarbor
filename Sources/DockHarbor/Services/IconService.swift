@@ -115,7 +115,7 @@ final class IconService {
     func mediumAppsIcon(
         folder: URL = Persistence.shared.mediumAppsURL, pointSize: CGFloat, scale: CGFloat
     ) -> NSImage {
-        let stamp = modificationStamp(of: folder, cached: false)
+        let stamp = modificationStamp(of: folder, cached: true)
         let px = pixelSize(pointSize: pointSize, scale: scale)
         let key = "medium-apps|\(folder.path)|\(px)|\(stamp)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
@@ -170,6 +170,69 @@ final class IconService {
     func clear() {
         cache.removeAllObjects()
         stampCache.removeAll()
+    }
+
+    func invalidateStamp(for url: URL) {
+        stampCache.removeValue(forKey: url.path)
+    }
+
+    /// Pre-rasterises application icons off the main thread so opening the launcher desktop for the
+    /// first time hits warm memory cache instead of decoding dozens of `.icns` bundles synchronously.
+    func preheat(entries: [(url: URL, key: String?)], pointSize: CGFloat, scale: CGFloat) {
+        let px = pixelSize(pointSize: pointSize, scale: scale)
+        var missing: [(url: URL, cacheKey: String)] = []
+        missing.reserveCapacity(entries.count)
+        for entry in entries {
+            if let key = entry.key, overrides[IconOverrideService.normalise(key)] != nil { continue }
+            let stamp = modificationStamp(of: entry.url)
+            let cacheKey = "\(entry.url.path)|\(px)|\(stamp)"
+            if cache.object(forKey: cacheKey as NSString) == nil {
+                missing.append((entry.url, cacheKey))
+            }
+        }
+        guard !missing.isEmpty else { return }
+
+        Task.detached(priority: .utility) {
+            var rendered: [(String, CGImage)] = []
+            rendered.reserveCapacity(missing.count)
+            for item in missing {
+                if let cgImage = IconService.rasterizeOffMain(url: item.url, px: px) {
+                    rendered.append((item.cacheKey, cgImage))
+                }
+            }
+            guard !rendered.isEmpty else { return }
+            let size = NSSize(width: pointSize, height: pointSize)
+            await MainActor.run {
+                let service = IconService.shared
+                for (cacheKey, cgImage) in rendered {
+                    let key = cacheKey as NSString
+                    guard service.cache.object(forKey: key) == nil else { continue }
+                    let image = NSImage(cgImage: cgImage, size: size)
+                    service.cache.setObject(image, forKey: key)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func rasterizeOffMain(url: URL, px: Int) -> CGImage? {
+        let source = NSWorkspace.shared.icon(forFile: url.path)
+        var proposed = NSRect(x: 0, y: 0, width: px, height: px)
+        guard let cgSource = source.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else {
+            return nil
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return cgSource }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgSource, in: CGRect(x: 0, y: 0, width: px, height: px))
+        return ctx.makeImage()
     }
 
     /// The user's own icon for a cell, rendered exactly like a real one — same cache, same

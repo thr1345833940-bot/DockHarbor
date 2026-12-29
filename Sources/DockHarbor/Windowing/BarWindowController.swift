@@ -14,7 +14,17 @@ final class BarWindowController {
     private var shownFrame: NSRect = .zero
     private var hiddenFrame: NSRect = .zero
     private var isFullScreen = false
+    private var lastUpdateSignature: UpdateSignature?
     private var leaveTimer: Poll?
+
+    private struct UpdateSignature: Equatable {
+        var items: [DockItem]
+        var settings: Settings
+        var screenFrame: NSRect
+        var visibleFrame: NSRect
+        var scale: CGFloat
+        var isFullScreen: Bool
+    }
     private var revealWork: DispatchWorkItem?
     private var pointerLeftAt: Date?
     /// The app that was in front when the bar took the keyboard, which gets it back on Escape.
@@ -58,6 +68,17 @@ final class BarWindowController {
     }
 
     func update(items: [DockItem], settings: Settings, screen: NSScreen, isFullScreen: Bool) {
+        let signature = UpdateSignature(
+            items: items,
+            settings: settings,
+            screenFrame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            scale: screen.backingScaleFactor,
+            isFullScreen: isFullScreen)
+        guard signature != lastUpdateSignature else { return }
+        let previousSignature = lastUpdateSignature
+        lastUpdateSignature = signature
+
         let autohideWas = effectiveAutohide
         self.settings = settings
         self.screen = screen
@@ -67,16 +88,27 @@ final class BarWindowController {
 
         // On the panel rather than the content view, so the tooltip and any menu it opens inherit
         // it too — a dark bar whose hover label is light reads as two different applications.
-        panel.appearance = settings.appearance.nsAppearance
+        let desiredAppearance = settings.appearance.nsAppearance
+        if panel.appearance !== desiredAppearance {
+            panel.appearance = desiredAppearance
+        }
 
         // One row's thickness for the cells, every row of it for the window.
-        content.configure(
+        let layoutChanged = content.configure(
             items: items,
             settings: settings,
             thickness: settings.rowThickness,
             scale: screen.backingScaleFactor
         )
-        reposition(thickness: settings.totalThickness)
+        let geometryChanged = previousSignature == nil
+            || layoutChanged
+            || previousSignature?.screenFrame != signature.screenFrame
+            || previousSignature?.visibleFrame != signature.visibleFrame
+            || previousSignature?.isFullScreen != signature.isFullScreen
+            || previousSignature?.settings != signature.settings
+        if geometryChanged {
+            reposition(thickness: settings.totalThickness)
+        }
     }
 
     /// Positioned against `screen.frame`, not `visibleFrame`: we want the physical screen edge, both
@@ -99,26 +131,36 @@ final class BarWindowController {
         shownFrame = rect.integral
         hiddenFrame = BarWindowController.offscreenFrame(
             for: shownFrame, edge: settings.edge, thickness: thickness)
-        content.needsLayout = true
+        if panel.frame != shownFrame && !effectiveAutohide {
+            content.needsLayout = true
+        }
 
         if isSuppressedByFullScreen {
             releaseKeyboard(restoringFocus: true)
             cancelAutohide()
-            panel.orderOut(nil)
+            if panel.isVisible { panel.orderOut(nil) }
             return
         }
 
         if effectiveAutohide {
             positionTrigger()
             // Settings can change while the bar is out; keep whichever state we were in.
-            panel.setFrame(isRevealed ? shownFrame : hiddenFrame, display: true)
-            if isRevealed { startLeaveTracking() } else { trigger.orderFrontRegardless() }
+            let target = isRevealed ? shownFrame : hiddenFrame
+            if panel.frame != target {
+                panel.setFrame(target, display: true)
+                content.needsLayout = true
+            }
+            if !panel.isVisible { panel.orderFrontRegardless() }
+            if isRevealed { startLeaveTracking() } else if !trigger.isVisible { trigger.orderFrontRegardless() }
         } else {
             cancelAutohide()
             isRevealed = true
-            panel.setFrame(shownFrame, display: true)
+            if panel.frame != shownFrame {
+                panel.setFrame(shownFrame, display: true)
+                content.needsLayout = true
+            }
+            if !panel.isVisible { panel.orderFrontRegardless() }
         }
-        panel.orderFrontRegardless()
     }
 
     /// Reorder only panels that are actually showing. Hidden panels must stay hidden.
@@ -156,7 +198,8 @@ final class BarWindowController {
         case .right:
             NSRect(x: frame.maxX - t, y: shownFrame.minY, width: t, height: shownFrame.height)
         }
-        trigger.setFrame(rect.integral, display: false)
+        let target = rect.integral
+        if trigger.frame != target { trigger.setFrame(target, display: false) }
     }
 
     private func pointerEnteredEdge() {
