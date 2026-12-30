@@ -12,28 +12,135 @@
 - 分屏幕独立设置（`Model/DisplaySettings.swift`、`Services/ScreenMetrics.swift`、`Windowing/ScreenCoordinator.swift`、`UI/PreferencesView.swift`）：物理屏按硬件 UUID 持久化，Splits 虚拟屏（`vendorID = 0xEEEE`）按稳定名称键持久化（同名冲突回退 UUID），因此同时支持多物理屏与 Splits 虚拟分屏，且调整 Splits 比例或合并/拆分后自动恢复各自设置；逐屏支持独立覆盖显示/隐藏、停靠边缘、宽度模式、缩放比例、图标/标签样式、自动隐藏与仅本屏窗口过滤。
 - 多屏工具栏局部刷新与低开销重绘（`Windowing/BarWindowController.swift`、`UI/BarContentView.swift`、`UI/ItemView.swift`、`Services/IconService.swift`）：按屏幕更新签名跳过未变更显示器，按布局签名区分焦点/角标等纯状态更新与布局变更（焦点切换不再重排或重设窗口 frame/z-order）；`ItemView` 全部绘制属性补齐 `!= oldValue` 变更检查、复用段落样式并缓存标签测高；`BarContentView` 对未变更复用项跳过重复图标查询且仅在子视图增删时调整 z-order；`IconService` 修复中频文件夹图标绕过缓存 `stat()` 并支持启动面板 48pt 图标后台预热。
 - 跨屏应用窗口避让与主线程 AX 解耦（`Model/WindowClearance.swift`、`Services/WindowClearanceService.swift`、`Services/WindowService.swift`、`Services/WindowInfoService.swift`、`Services/FullScreenMonitor.swift`、`Services/SpaceWindowService.swift`、`Model/DockModel.swift`）：
-  - `WindowClearanceService` 迁入独立串行后台队列，安全网轮询（4s）先用 `CGWindowList` 零跨进程 IPC 预筛与工具栏实际重叠的 PID，单窗口先判几何侵入再查 `isSettable`，写回前通过 `CGEventSource` 复核鼠标左键防拖拽竞态，并为超时/慢应用增加 15s 退避。
+  - `WindowClearanceService` 迁入独立串行后台队列，安全网轮询（1.5s）先用 `CGWindowList` 零跨进程 IPC 预筛与工具栏实际重叠的 PID，单窗口先判几何侵入再查 `isSettable`，后台避让使用独立 0.5s AX 超时（兼容 Chromium/Electron/WebKit 同步重排耗时），写回前临时关闭 `AXEnhancedUserInterface` 并在结束时恢复、兼容无 `AXStandardWindow` 子角色的无边框主窗口、先缩尺寸再移位并在调整后 0.35s 复检防缩放动画回弹、收紧上下双屏跨屏判定阈值避免轻微越界漏避让，同时响应应用激活与空间切换事件。
   - `WindowInfoService` 的 5s 安全网与事件刷新全部迁出 `@MainActor` 到独立串行队列，应用激活通知改为仅刷新前后两个应用（并与点击后刷新合并防抖），彻底隔离卡死第三方应用对主线程的影响；`SpaceWindowService` 的 3s 跨空间扫描同步迁至后台队列。
   - `FullScreenMonitor` 取消未触发的旧延迟任务、区分空间切换（0.4s/1.1s 重采样）与普通应用激活（40ms 防抖单查），并将 AX 查询迁至后台队列。
   - `WindowService.resolveOnActiveSpace` 命中目标 `duplicateIndex` 立即提前退出、遇超时直接短路不再回退爬菜单栏；`DockModel.press` 对 `.window` 按钮点击失败时直接回退激活应用，消除重复 `resolve()` 惩罚。
 - 启动面板复用、文件夹叠层与拖拽修复（`Services/AppCatalog.swift`、`Model/LauncherContent.swift`、`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：
-  - `AppCatalogService` 仅在扫描结果真正变化时回调 `onChange` 并后台预热图标与拼音搜索索引（消除首开 48pt 图标解码与首次拼音搜索 ICU 冷启动卡顿）；打开面板不再强制 `maxAge: 0` 全盘重扫，且桌面态跳过 `All Apps` 分组计算。
+  - `AppCatalog` 改为仅排除无界面纯后台进程（`LSBackgroundOnly`），保留 `LSUIElement` 菜单栏/工具类应用（如 Splits、Telas、Zones、Snipaste、Google Drive、截屏等），使其正常进入「所有应用」与启动面板桌面；`AppCatalogService` 仅在扫描结果真正变化时回调 `onChange` 并后台预热图标与拼音搜索索引（消除首开 48pt 图标解码与首次拼音搜索 ICU 冷启动卡顿）；打开面板不再强制 `maxAge: 0` 全盘重扫，且桌面态跳过 `All Apps` 分组计算。
   - `LauncherGridView` 按 UUID 签名复用桌面应用/文件夹视图，调整面板尺寸仅更新 frame（持久化推迟至 `windowDidEndLiveResize` / 关闭时），开关文件夹重挂复用原视图并在当前可见滚动位置弹出、返回桌面精确恢复原滚动位置；文件夹拖拽预览图改为 56×56 完整九宫格缩略图。
-  - 修复拖出文件夹时 `outsideArmed`（280ms）仅影响视觉而松手未校验的交互不一致问题；关闭 `NSTableView.floatsGroupRows` 并在切回桌面时先清空表数据与内容缩进，彻底消除从「所有应用」切回「桌面」时顶部残留「最近安装」浮动标题条。
+  - 修复拖出文件夹时 `outsideArmed`（280ms）仅影响视觉而松手未校验的交互不一致问题，且一旦触发 `outsideArmed` 即锁定为桌面投放态并彻底隐藏展开叠层，拖拽回文件夹右侧或原展开覆盖区时不再弹回文件夹；关闭 `NSTableView.floatsGroupRows` 并在切回桌面时先清空表数据与内容缩进，彻底消除从「所有应用」切回「桌面」时顶部残留「最近安装」浮动标题条。
+  - 启动面板桌面顶部新增独立筛选栏（`全部` / `个人收藏` / `最近使用的应用` 胶囊切换），以桌面图标网格形式筛选应用（含文件夹内的应用、筛选态禁用误拖重排、支持右键菜单与点击启动）；从右上角「更多选项」菜单中移除「所有应用 / 个人收藏 / 最近使用的应用」三项，并将该 `ellipsis.circle` 图标放大至 19pt 提升可点性。
+  - 修复桌面文件夹（含 `2×2`、`3×2` 与 `1×1`）拖拽胡乱跳动及最右侧槽位无法到达问题：`LauncherGridLayout.bestInsertion` 以单趟 $O(N)$ 增量模拟全部插入位并按网格中心距（行距加权）选择最贴合指针的真实落点，`LauncherGridView` 直接以完整 `w×h` 槽位框所见即所得预览落点、拖拽时柔和淡化原卡片并支持从文件夹卡片空白处起拖，通过 `Drop.exactBefore` 精确传入 `reorder`（含追加到末尾）确保松手位置与预览 100% 一致。
 - 内置应用卸载与残留清理（`Services/AppUninstallerService.swift`、`UI/UninstallSheetController.swift`、`TrashKit/Trash.swift`、`Services/AppCatalog.swift`、`UI/LauncherPanelController.swift`、`App/AppDelegate.swift`）：
   - 参考专业清理工具（AppCleaner / Pearcleaner）安全规范自研扫描与卸载流程：读取目标 `.app` 的 Bundle ID 与内置 `PlugIns` / `LoginItems` / `XPCServices` / `Helpers` 子标识，扫描 `~/Library` 下 13 类关联位置（应用支持、偏好设置含 `ByHost`、缓存、容器、共享容器、已保存状态、WebKit、HTTP 存储、日志、Cookies、启动代理、应用脚本、崩溃报告）。
-  - 安全保护：通用词与过短名称不做裸名匹配；非 Apple 应用排除 `com.apple.*`；排除 DockHarbor 自身；符号链接防越界；`Group Containers` 默认**取消勾选**防误删共享数据；全部删除走三级安全废纸篓管线（`FileManager.trashItem` → `NSWorkspace.recycle` → Finder AppleEvent `core/delo` 触发原生 Touch ID / 管理员授权以支持 Mac App Store 与 `root:wheel` 应用，保留“放回原处”），且遵循先移 `.app` 本体再清残留的原子顺序，失败或用户取消授权时不误删关联数据；失败弹窗提供一键「在 Finder 中显示」。
+  - 安全保护：通用词与过短名称不做裸名匹配；非 Apple 应用排除 `com.apple.*`；排除 DockHarbor 自身；符号链接防越界；`Group Containers` 默认**取消勾选**防误删共享数据；全部删除走三级安全废纸篓管线（`FileManager.trashItem` → `NSWorkspace.recycle` → 通过类型化 AppleEvent 参数调用 Finder `delete (POSIX file ... as alias)`，修复直接发 `typeFileURL` 触发 `-1708` 的问题，触发原生 Touch ID / 管理员授权以支持 Mac App Store 与 `root:wheel` 应用，保留“放回原处”），且遵循先移 `.app` 本体再清残留的原子顺序，失败或用户取消授权时不误删关联数据；失败弹窗提供一键「在 Finder 中显示」。
   - 原生 AppKit 预览弹窗支持异步扫描与体积统计、全选/取消全选、双击或按钮在 Finder 中定位、运行中应用提示并支持「退出并移到废纸篓」；同时接入启动面板右键菜单（`卸载…`，保留第三方清理工具联动）与主栏 `.app` 的 `选项 -> 卸载…`。卸载 `.app` 本体后立即调用 `AppCatalogService.forget(url:)` 并同步移除桌面图标，跳过 15 秒更新宽限期。
 - 本地固定签名由 Scripts/sign-local.sh 和 Scripts/build-app.sh 复用，Bundle ID 保持稳定；Scripts/sign-app.sh 已修复 macOS 默认 Bash 3.2 下空数组展开报错问题。不要重新生成签名身份或复制私钥入库。正式发行签名、公证、更新密钥需独立配置。
 
 ## 验证与安装
 
-- 本轮完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 一次性通过 **748 项**（709 应用 + 26 DockPrefsKit + 13 TrashKit），新增覆盖先删本体失败/取消不误清残留及文件夹 56×56 拖拽预览图；`plutil -lint` 校验 `Info.plist` 及六语言 `.strings`/`.stringsdict` 全部 OK。
+- 本轮完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 一次性通过 **753 项**（713 应用 + 26 DockPrefsKit + 14 TrashKit），新增覆盖文件夹拖出锁定投放态、桌面筛选栏（收藏/最近使用复用原图标 ID 与去重保序）以及六语言新增 `"All"` 词条一致性校验。
 - 已通过 `Scripts/build-app.sh release` 完成 Release 打包与固定签名严格校验，并覆盖安装至 `~/Applications/DockHarbor.app` 通过 LaunchServices 重启运行。
-- 尚待用户现场复核切换页签、文件夹拖拽预览图与 Mac App Store 应用（如 WPS Office）经 Finder 授权移入废纸篓的实际表现。
+- 尚待用户现场复核桌面多格文件夹拖拽到最右侧/跨行落点的实际手感，以及 Mac App Store 应用移入废纸篓的表现。
 
 ## 接下来
 
-1. 根据现场反馈继续细化清理规则与启动面板交互；本地改动验证后可直接覆盖更新并重启 `~/Applications/DockHarbor.app`。
+1. 根据现场反馈继续细化清理规则与启动面板交互；本地改动通过测试后默认直接打包 Release 并覆盖更新重启 `~/Applications/DockHarbor.app`（无需反复询问确认）。
 2. 如需推送至远端仓库，按用户明确指令再执行 `git push`。
 3. 每次提交前继续同步更新本文件，并执行暂存区 `dev handoff check` 与 `dev scan`。
+
+## 性能与卸载安全复审修复
+
+- 在当前 main 工作区的既有未提交改动上继续修复。卸载扫描结合已安装应用目录排除更精确命中其他应用的项目及同 Bundle ID 的其他安装副本。裸名称、非精确前缀和共享容器默认取消勾选并提示复核，精确 Bundle ID 和有效 ByHost UUID 匹配可默认勾选。
+- 确认卸载时冻结选择，等待应用退出可取消，执行期间锁定复选框及独立窗口关闭。退出后重新检查目标应用身份，废纸篓回退遇到用户取消不再继续请求 Finder 删除。
+- 窗口避让后台任务使用带锁的配置代数，关闭、屏幕/栏配置变化和停止时使旧请求失效，逐次 AX 几何写入前校验代数与拖动状态。常驻 1.5s 检查直接读取 RunningAppsService 缓存的可见普通应用 PID。
+- AXObserver 与注册操作迁移至独立 RunLoop 线程，事件回传主线程。窗口扫描对激活切换、显示器或运行应用集合变化产生的过期结果重新调度，保留周期性安全扫描。
+- 中频文件夹操作主动刷新栏图标，应用图标缓存增加版本与更新检测，启动面板签名关联版本；显式卸载令在途应用扫描失效，避免旧结果重新添加桌面图标。
+- 验证：完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 通过 756 项（716 应用、26 DockPrefsKit、14 TrashKit），包含同系应用排除与保守默认选择、卸载扫描过期快照及图标版本回归；六语言资源和 Info.plist、entitlements lint 通过。Release 用固定签名打包并覆盖本机安装，经 LaunchServices 启动。designated requirement 与安装前一致，`--diagnose` 实际返回辅助功能 granted。运行采样确认专用 AX RunLoop 已启动。另一次 15 秒采样中 CPU 瞬时值 0–8.5%，前段多数低于 2%，物理 footprint 约 53.3 MB（新启动后短时样本，未与此前长时间运行状态做等条件比较）。
+- 待现场确认：实际 Finder 授权与取消、卸载预览交互、Splits 快速切换和拖动期间的窗口避让、长时间运行及多屏性能。未实际卸载任何本机应用。保留既有未提交改动，等待统一确认后提交及发布。
+
+## 同应用多窗口身份与自动合并
+
+- 在原有未提交工作区之上继续开发。WindowIdentityTable 按进程维护不复用的会话窗口编号，以可选的动态 CGWindowID 和公开 AX 元素判等关联真实窗口。焦点通过 AXFocusedWindow 元素或窗口号判断；标题变化与 Z-order 变化不再改变任务身份。关闭通知和退出通知令旧引用失效；还可访问的跨 Space 窗口暂时离开列表时保留其身份。
+- 窗口按钮、原生选择菜单、最小化/恢复、关闭、滚轮切换和预览使用稳定引用。遇到歧义或旧目标失效时保守退出。同名编号用于标题与悬停，标题截断时增加小型编号提示。预览优先按 PID 和 CGWindowID 精确匹配，无窗口号时只在标题和几何位置唯一匹配的情况下显示。
+- BarContentView 依据各显示器的实际可用长度、行数和原有布局求解器计算是否还有标签空间，必要时将同一进程的窗口合并为带数量的任务图标，单击打开原生窗口选择菜单，恢复足够空间后重新展开。保留全局源列表以维持原有排序、拖拽索引和逐屏过滤。
+- 验证：完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 通过 765 项（725 应用、26 DockPrefsKit、14 TrashKit），新增 9 项覆盖同名窗口、编号与焦点顺序变化、失效及复用窗口号、公开 AX 兜底、跨 Space 返回、不同宽度和显示器、预览歧义与最小化决策。Release 固定签名构建，六语言资源 lint 通过。使用新构建的只读 `--diagnose-windows` 经 LaunchServices 检查本机真实窗口，ChatGPT 的两个同名窗口得到两个不同会话 ID、两个不同 CGWindowID、两个编号且恰有一个焦点标记。
+- 待现场确认：鼠标连续切换/最小化实际手感、真实跨 Space 窗口、截图预览及 Splits 屏幕伸缩时的菜单和布局。未主动切换、最小化或关闭用户正在使用的窗口。按本轮授权保留运行中的本地版本及系统 Dock 状态，未覆盖安装、变更权限、提交或推送。
+
+## 启动器边界及输入法层级修复
+
+- LauncherPanelGeometry 先从可见屏幕扣除实际停靠栏完整边界和间距，锚定和居中均在剩余区域内钳制宽高，极小屏幕优先遵守安全区。点击和快捷键均传入栏最终显示 frame；面板尺寸约束随安全区更新。
+- 启动器打开时按 appsMenuSource 初始化桌面筛选及列表来源，占位文案跟随当前筛选。保留原有全局搜索查询路径。
+- 新默认 fullScreenBehavior 为 revealOnHover，已有显式 show/hide/revealOnHover 配置正常解码。
+- 普通栏使用 floating 层级，只有实际系统 Dock 停放预留模式（suppressSystemDock 与有效 reserveSpace 同时成立）提升至 Dock 层级加一。普通模式不再执行重压置顶；停放模式仅响应实际 Dock 重启、屏幕唤醒、Space 或屏幕配置变化。保留正常悬停滑出行为。
+- 验证：使用 Xcode 执行 swift build 与 swift test 均通过，769 项测试（729 应用、26 DockPrefsKit、14 TrashKit）。新增底栏、左右侧栏、居中和短屏幕几何及层级测试，扩展全屏设置解码断言。测试编译有两处与上一轮相同的已有警告，无新增警告。
+- 待实机验证：大尺寸启动器和多行栏、左右侧栏及居中、默认收藏/最近应用、全屏悬停、中文输入法候选窗口、系统 Dock 预留模式。未覆盖安装、推送或提交，保留前序多窗口与其他未提交改动。
+
+## 设置窗口重构与本地化
+
+- 固定 700 × 560 pt 设置窗口，190 pt 左侧导航和独立滚动的 grouped Form 内容，六页为外观与布局、栏内容、窗口与交互、显示器与全屏、启动器、通用与系统。按原页面逐项核对，50 个直接 Settings 字段绑定全部保留，手动写入和 PreferencesActions 调用亦保留。
+- 栏高度与厚度微调并列，按钮宽度、自动隐藏延时采用滑块与独立数值。长说明放入标题旁的帮助弹窗，保留必要的权限和覆盖状态提示。逐屏支持查看覆盖状态与重置全局。
+- 启动器页复用 LauncherPanelController 的居中设置、扫描目录与桌面布局读写，文件选择和导入确认可从设置窗口呈现。保留原启动器菜单入口，二者使用同一持久化逻辑。通用页包含配置目录及折叠的高级图标、角标、进度配置。
+- 六语言 Localizable.strings 各 533 个键，集合相同，英文目录无孤立或缺失键；修正简体中文术语，补充权限描述及其实际本地化。
+- 验证：使用既定 Xcode 工具链 swift build 成功，无新增警告；swift test 769 项通过（729 应用、26 DockPrefsKit、14 TrashKit），保留原有两项测试编译警告。实机设置窗口视觉、导航、快捷键录制与启动器文件选择交互待确认。未覆盖安装、提交或发布。
+
+## 单窗口点击置顶与全屏层级修复
+
+- 修复单窗口应用/窗口按钮（如 Ghostty、O+互联）点击无反应或不置顶：`WindowService.raise(_:pid:)` 先对已隐藏应用执行 `unhide()`、取消最小化并尝试 `kAXRaiseAction`（不再因非标准窗口返回 `actionUnsupported` 而中断），随后通过 `NSApp.yieldActivation(to:)` + 单实例 `NSWorkspace.shared.openApplication(activates: true)` 绕过 macOS 14+ 后台 Agent 协作激活拦截，并在激活回调后补一次目标窗口 `kAXRaiseAction` 保持多窗口顺序；`DockModel.press(_:)` 与 `activate(_:)` 在 `.window` 按钮的 `toggleWindow` / `raiseWindow` 返回 `false` 且进程仍存活时回退调用 `bringForward(ref, copy:)`，不再静默吞掉点击。
+- 修复全屏与输入法候选框/全屏弹层互相侵占：`BarPanel.level(coveringParkedDock:isFullScreen:)` 与 `BarWindowController` 在 `isFullScreen == true` 时强制将该屏栏层级降至 `.floating` 并禁止 `reassertWindowOrder()` 在全屏下重压置顶；`WindowService.focusedWindowFullScreenOffMain` 使用独立 `0.4s` 后台 AX 超时，在 `AXFocusedWindow` 缺失/滞后或焦点落在浮层时回退检查 `AXWindows` 中任意全屏窗口并支持按窗口中心兜底屏幕归属；`FullScreenMonitor` 将空间切换重采样扩展为 `[0.35, 0.9, 1.6]` 并在退出全屏判定为 `false` 时立即清除对应屏幕的全屏标记。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **769 项**通过（729 应用 + 26 DockPrefsKit + 14 TrashKit），包含全屏降级 `.floating` 回归测试。已通过 `Scripts/build-app.sh release` 完成 Release 打包与持久化本地身份签名，严格校验 `codesign --verify --deep --strict` 通过且 designated requirement 保持一致，覆盖安装至 `~/Applications/DockHarbor.app` 并经 LaunchServices 重启运行。待用户现场复核 Ghostty / O+互联 点击置顶与全屏/中文输入法表现。
+
+## 审核单剩余项收口（设置页 Sheet + 外部命令看门狗 + 卸载器 Finder 激活）
+
+- 修复设置页启动器面板文件选择与导入/导出按钮依赖 `NSApp.keyWindow` 偶发无响应：`PreferencesWindowController` 将显式设置窗口句柄通过 `windowProvider` 透传至 `PreferencesTabController` 与 `LauncherPreferencesPane`，`LauncherPanelController` 的 `addScanFolder`、`exportDesktop`、`importDesktop` 与 `present(_:parent:)` 在无可见宿主窗口时自动回退至 `runModal()`，彻底消除点击被静默吞掉。
+- 修复 `BadgeService` 与 `ProgressService` 外部 shell/osascript 命令超时可能阻塞线程与锁死 `inFlight`：新增 `Services/SubprocessRunner.swift`，使用 `posix_spawn` + `POSIX_SPAWN_SETPGROUP` 为子进程创建独立进程组，并通过非阻塞 `poll()` + 输出上限读取 stdout，超时后主动关闭读端并向整个进程组 `-pid` 依次发送 `SIGTERM`（150ms 宽限）与 `SIGKILL` 再 `waitpid` 回收，彻底消除忽略 `SIGTERM` 或孙进程继承 stdout 导致的永久阻塞。
+- 修复 `AppUninstallerService` Tier-3 调用 Finder 删除前使用裸 `activate()` 的问题：改为 `NSWorkspace.shared.openApplication(activates: true)` 唤起 Finder，避免 macOS 14+ 后台代理下管理员授权/Touch ID 弹窗被压在后台。
+- 对齐 `PreferencesView` 两处细节：`BehaviourPane.reservationLimitation` 改为基于主菜单栏显示器有效覆盖配置计算；`GeneralPane` 的「高级配置」折叠组页脚补充说明 `badges.json` 与 `progress.json` 来源配置并同步 6 语言本地化（每语种 534 条 key，`plutil -lint` 与 `LocalizationTests` 全通过）。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **771 项**通过（731 应用 + 26 DockPrefsKit + 14 TrashKit），新增 `SubprocessRunnerTests` 覆盖正常输出、非零退出及 `trap '' TERM` + 孙进程继承 stdout 的超时强杀回归。已完成 Release 持久化本地签名构建、`codesign --verify --deep --strict` 校验并覆盖安装重启 `~/Applications/DockHarbor.app`（designated requirement 一致，辅助功能权限保持 `granted`），同时已将本机 `settings.json` 的 `fullScreenBehavior` 切换为 `revealOnHover`。待现场确认后统一执行暂存区检查与提交。
+
+## 启动器桌面阶段 1 改造（三档位文件夹 + 2D 显式坐标与局部挤推求解器）
+
+- 文件夹三档位模型（`Model/LauncherLayout.swift`、`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：`LauncherFolderStyle` 升级为 `small1x1`（`小 · 1×1`）、`medium2x1`（`中 · 2×1`）、`large2x2`（`大 · 2×2`），自定义 `Codable` 向后兼容旧配置中的 `compact1x1 -> small1x1` 与 `large3x2 -> large2x2`；新建与合并文件夹默认 `.small1x1`，同步补齐 6 套 `Localizable.strings`（每语种 537 条 key）。
+- 2D 显式坐标数据模型（`Model/LauncherLayout.swift`）：新增 `LauncherGridPoint`，在 `LauncherLayout` 增加 `gridColumns: Int?` 与 `positions: [UUID: LauncherGridPoint]`（JSON 缺省兼容为空字典，以 UUID 字符串键序列化），并在移除、合并、解散、同步新应用与 `applyPlacements` 中同步维护坐标，保留 `items` 作为向后兼容顺序。
+- 纯函数 2D 局部拓扑求解器（新增 `Model/LauncherGridSolver.swift`）：
+  - `resolvePlacements`：列数匹配时严格保留保存的 `(column, row)` 与有意留白；窗口列数变化或出现新元素时仅非破坏性适配越界/缺失项，不覆写合法坐标。
+  - `solveMove`（基于拖拽起点 `basePlacements` 求解，零累计偏移）：一级空位直放（0 个其他项移动）；二级同尺寸 `1×1` 局部滑移/互换（跳过 `2×1`/`2×2` 文件夹不惊动大文件夹）与多格方向性 1–2 格挤推；三级按占地面积从大到小执行最小曼哈顿距离 BFS 兜底，无关图标原地不动。
+  - `solveResize`：文件夹原地扩容越过右边界时先左移至合法列，再复用局部挤推/BFS 仅移开紧邻冲突项。
+- 控制器与网格接线：`LauncherGridView` 接入 `resolvePlacements` 渲染并支持 `2×1` 卡片直达槽位与 2D 坐标落点；`LauncherPanelController` 的拖拽落点（含文件夹拖出）与右键切换文件夹尺寸均接入 `solveMove` / `solveResize` 并持久化 `positions` 与 `gridColumns`（本阶段暂不加复杂拖拽动画）。
+- 验证：`plutil -lint` 6 套 `.strings` 全通过，`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **779 项**通过（739 应用 + 26 DockPrefsKit + 14 TrashKit），新增 `Tests/DockHarborTests/LauncherGridSolverTests.swift` 8 项回归覆盖旧 JSON 迁移、空位直放、`1×1` 绕过大文件夹、多格挤推、满格 BFS、右边界扩容左移+挤推、列数变化适配与合并保留坐标。暂未覆盖本机 `~/Applications/DockHarbor.app`，待进入阶段 2 或用户确认后再打包安装。
+
+## 启动器桌面阶段 2 改造（三档文件夹视觉升级 + 仿 ColorOS 实时让位与弹簧动效）
+
+- 三档文件夹渲染升级（`UI/LauncherGridView.swift`）：
+  - `small1x1`（1×1）：保持普通图标占位，圆角半透明底板 + 2×2 微缩四宫格预览 + 底部标题。
+  - `medium2x1`（2×1）：上方横排 3 个紧凑直达纯图标按钮（32–40pt、无子标签、`toolTip` 为应用名、右键管理对应应用）；底部 20pt 标题栏在应用数超过 3 个时显示 `· +N` 溢出提示，点击标题或卡片空白处打开文件夹浮层。
+  - `large2x2`（2×2）：升级为 ColorOS 风格 3×3 高密度直达图标网格（8pt 内边距、约 38pt 纯图标无子标签、底部 20pt 标题栏）；`<= 9` 个应用全部直达，`> 9` 个应用前 8 格直达、第 9 格（右下角）显示剩余应用的 2×2 微缩预览点击展开文件夹。
+  - `RootTileSignature` 新增 `folderStyle` 字段，确保三档切换、应用增删与图标版本刷新时准确重建文件夹视图。
+- 仿 ColorOS 实时让位与落位动效（`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：
+  - 起拖快照 `dragStartPlacements`，原位视图以 `alphaValue = 0` 完全隐藏（保留原始透明度且避免 `isHidden = true` 中断 AppKit 正在跟踪的 `mouseDragged`/`mouseUp` 事件链），生成 `1.06×` 放大带投影的幽灵图标跟随指针；彻底移除旧 3pt 竖向蓝线，改为目标落点柔和半透明圆角占位框。
+  - 中心 `50% × 50%` 合并区（`mergeZoneRect`，300ms 停留高亮并取消让位防躲避）与外围/空位挤推区（120ms 防抖后调用 `LauncherGridSolver.solveMove`）分离。
+  - `previewPlacements` 变更时在 `NSAnimationContext.runAnimationGroup`（`0.22s`，`CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)`）内通过 `animator().frame` 平滑推开受影响图标；取消或回原格时平滑弹回 `dragStartPlacements`；松手时幽灵先平滑飞入目标格（`0.16s`），原位视图同步复位显示后再提交 `onDrop`（附带 `solvedPlacements` 供 `LauncherPanelController.dropItem` 直接落盘，消除二次闪跳）。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **784 项**通过（744 应用 + 26 DockPrefsKit + 14 TrashKit），新增 5 项单测覆盖 `medium2x1` 3 图标+`+N` 标题、`large2x2` 9 图标与 8+微缩预览、三档样式切换就地重建、`mergeZoneRect` 中心 50% 区域校验，以及真实 AppKit `NSWindow.sendEvent` 拖拽应用与文件夹端到端落盘回归。已完成 Release 固定签名构建并覆盖安装重启 `~/Applications/DockHarbor.app`。
+
+## 启动器与窗口行为稳定性复审修复
+
+- 布局导入要求原版 JSON 的 version、items 与 extraScanPaths 字段，拒绝设置及错误文件。导入替换前自动保留独立旧布局备份。加载、保存、二维求解均过滤超出 256 列、4096 行的无效坐标，保留其余应用、组与合法位置，缺失位置按现有顺序自动补位。
+- 外部角标和进度命令在超时后先向进程组发送 SIGTERM，完整宽限期后 SIGKILL，再回收组长；组长提前退出也会清理孙进程。限制输出并防止并行子进程继承无关管道。
+- 根网格拖动保留鼠标抓取偏移，2×1/2×2 文件夹从不同位置垂直拖动仍保持原列。松手同步提交控制器布局及持久化，落位动效作为独立、可取消且不拦截鼠标的浮层，关闭面板不会撤销已经提交的落点。
+- 窗口激活补充 AXRaise 和跨 Space 菜单延迟操作绑定最新请求令牌、前台进程及目标窗口验证。全屏快速检测使用按 PID 的扫描结果、总 AX 时间预算与仅保留最新待查询的串行队列，辅助窗口或不完整扫描保留已有全屏标记，且普通激活不取消空间切换重采样。
+- 验证：Xcode swift build、make test 全部通过（792 项，其中 752 应用、26 DockPrefsKit、14 TrashKit）；新增 8 项并扩展 AppKit 鼠标事件测试至实际 LauncherPanelController 落盘和独立 Store 重新加载，覆盖布局误导入/备份、越界坐标、孙进程残留/输出上限、抓取角落拖拽、松手即保存、过期激活请求和全屏请求合并。六语言资源及 Info.plist lint 通过。Release 构建存在 VolumeService 原有 String(cString:) 弃用警告。
+- 已用固定本地身份 Release 打包、严格签名校验、备份旧版并覆盖本机安装，经 LaunchServices 启动及 --diagnose 确认辅助功能权限 granted，designated requirement 一致，安装二进制与构建产物哈希一致。实机连续快速点多窗口、全屏/输入法与 Splits、多段拖拽视觉手感仍待用户验收。
+
+## 复审 P1/P2 收口修复（多窗口轮换、拖拽落位动画、空闲零轮询与 AX 防放大）
+
+- 合并模式多窗口点击与自定义窗口回退（`Model/DockModel.swift`、`Services/WindowService.swift`）：`DockModel.press(_:)` 仅在 `windows.count == 1` 时路由至 `toggleWindow`，多窗口前台应用交由 `activate(_:) -> .cycleOrHide -> cycleWindows(pid, 1)` 正常轮换而不再误最小化焦点窗口；`WindowService.raise(_:pid:)` 在 `kAXRaiseAction` 返回失败/不支持时补充 `kAXMainAttribute = kCFBooleanTrue` 二级回退，覆盖应用已在前台的同进程自定义窗口切换。
+- 启动器拖拽落位动画、取消高度回收与文件夹扩容过渡（`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：`completeRootLanding` 当最终 `solved != previewPlacements` 时改用 `animated: true` 消除快速拖拽（`<120ms`）或合并区短停（`<300ms`）松手瞬间跳变（因 `animator().frame` 同步更新模型 frame，紧随的 `syncViews` 不会打断在途过渡动画）；`cancelDrag()` 恢复起拖前画布与背景高度；右键切换文件夹尺寸通过一次性 `animateNextLayoutChange()` 为既有复用图标补齐 `0.22s` 让位动画（不影响实时缩放窗口与筛选切换）。
+- 消除角标与进度服务空闲轮询唤醒（新增 `Services/ConfigFileWatcher.swift`，更新 `Services/BadgeService.swift`、`Services/ProgressService.swift`、`App/AppDelegate.swift`）：使用目录 + 文件双 `O_EVTONLY` `DispatchSourceFileSystemObject` 监听（同时覆盖创建、删除、原子替换与原地覆写），在关闭功能或默认空配置且未开启媒体进度时彻底停用 5s / 4s 定时器（零空闲唤醒），配置文件新增启用源或重新开启功能时自动恢复并立即采样。
+- 抑制 `WindowInfoService` 快速切换应用 AX 重扫放大（`Services/WindowInfoService.swift`）：将 `didActivateApplicationNotification` 与 `onDestroyed` 改为按 PID 粒度维护 `pidGenerations`（保留在途扫描中未受影响进程的新鲜结果，全量扫描遇单 PID 过期时保留旧缓存防图标闪烁），应用激活刷新增加 `90ms` 合并防抖，且在途扫描返回时若已有防抖定时器等待则不再提前绕过防抖强行重扫。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **796 项**通过（756 应用 + 26 DockPrefsKit + 14 TrashKit），新增 4 项单测覆盖合并模式前台多窗轮换与单窗最小化、取消拖拽恢复动态扩高、角标/进度空闲零轮询与配置变更自动唤醒。已完成 Release 持久化本地签名构建、`codesign --verify --deep --strict` 与 SHA-256 一致性校验，并覆盖安装重启 `~/Applications/DockHarbor.app`（`designated requirement` 一致，LaunchServices `--diagnose` 确认辅助功能 `granted`、自动化与屏幕录制 `已授权`）。暂未 `git commit` 或推送，待现场验收后统一提交。
+
+## 启动器 One UI Pop-up Folder 就地气泡展开改造
+
+- 就地锚定、弹性列数与超大文件夹封顶（`UI/LauncherGridView.swift`）：新增纯函数 `folderPopupLayout(...)`，读取被点文件夹在 `rootTargets` 中的 `sourceFrame`，气泡中心优先对齐原文件夹中心并 clamp 到当前可视区 `[12, width - w - 12]` × `[visibleOriginY + 14, max(..., visibleOriginY + minimumHeight - h - 14)]`；更新 `cachedFolderOverlay` 缓存键纳入 `sourceFrame` 与 `minimumHeight`。列数按应用数弹性适配（0–3 用 3 列、4–12 用 4 列、13–24 用 5 列、25+ 用 6 列，并受窗口可容纳最大列数限制），去掉 `max(160, ...)` 硬保底且保留空文件夹单行居中占位；气泡最大高度封顶在可视区高度的 76%，不再撑大外层主桌面高度。
+- 内嵌标题栏、One UI 视觉质感与锚点弹出动效（`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：
+  - 底层桌面弱化透明度统一为常量 `dimmedRootAlpha = 0.45`（消除拖拽取消/落位闪回 `0.14`）；气泡拆为外层阴影容器（`masksToBounds = false`）+ 内层 `NSVisualEffectView(.popover)` 圆角卡片（18pt 圆角 + 1pt 自适应描边 + 柔和投影）。
+  - 顶部内嵌可点击改名标题（方案 A：复用 `requestName` 原生弹窗）与右侧 `xmark.circle.fill` 关闭按钮，隐藏主面板右上角孤立的 `folderBackButton`；首次展开以原文件夹中心为缩放原点执行 `CATransform3D` `0.86 → 1.0` + `opacity 0 → 1`（`0.18s easeOut`）弹出动效（零 `anchorPoint` 位移风险）。
+- 超大文件夹独立纵向滚动与拖拽坐标系适配（`UI/LauncherGridView.swift`、`UI/LauncherPanelController.swift`）：超长内容区使用独立 `LauncherFolderScrollView`（overlay 纵向滚动条、吸收滚轮事件），主桌面 `LauncherDesktopScrollView` 在文件夹展开时锁定滚轮防冒泡；文件夹内拖拽自动转换 `folderDocumentView` 坐标系、保留重排后的内部滚动位置、支持内部 `autoscroll`，拖出气泡经 `280ms` `outsideArmed` 后无缝切回外层桌面实时让位与滚动。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 零警告通过，`swift test` 全部 **798 项**通过（758 应用 + 26 DockPrefsKit + 14 TrashKit），新增 2 项回归覆盖弹性列数、就地锚定 clamp、76% 高度封顶、空文件夹防塌陷以及 39 应用超大文件夹内部滚动且不撑大桌面高度。已完成 Release 持久化本地签名构建、`codesign --verify --deep --strict` 与 SHA-256 一致性校验，并覆盖安装重启 `~/Applications/DockHarbor.app`（`designated requirement` 一致，LaunchServices `--diagnose` 确认辅助功能 `granted`、自动化与屏幕录制 `已授权`）。
+
+## 交互状态机回归防线与全仓零告警加固
+
+- 轻量可测接缝与历史告警清零：为 `DockModel`（点击激活快照/URL 覆写）、`WindowService.performAXRaiseOrMain`、`WindowInfoService`（`startImmediately` 与可注入扫描/激活钩子）与 `LauncherGridView` 补齐零行为变更测试接缝；将 `BadgeService` / `ProgressService` 文件变更指纹由 `Double` mtime 升级为 `ConfigFileStamp`（`sec`/`nsec`/`size`/`inode`），彻底避免浮点精度与同刻覆写漏检；修复 `VolumeService.swift` 的 `String(cString:)` 弃用警告及 2 处测试告警，达成全仓 Debug / Test / Release 零警告。
+- 新增 4 套回归测试套件：`DockInteractionStateTests`（完整合并/分窗 × 单窗/多窗 × 前台/后台 × 正常/最小化/不可达/隐藏点击矩阵 + `AXRaise → AXMain` 回退）、`LauncherDragStateMachineTests`（`<120ms` 快拖动画、合并区 `<300ms` vs `>=300ms`、弹窗拖出 `<280ms` 取消 vs `>=280ms` `outsideArmed` 锁定回移）、`FolderPopupLayoutTests`（0–50 应用全档位弹性列数、四角及滚动视口 Clamp、极窄屏与 `anchorNormalized` 边界）、`BackgroundResourcePolicyTests`（无配置文件零轮询、`WindowInfoService` 高频激活 4 连跳合并防抖与单 PID 失效不丢弃同批结果）。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 与 `swift test` 零警告通过，全部 **809 项**测试通过（769 应用 + 26 DockPrefsKit + 14 TrashKit）；作为大文件结构拆分前的本地基线提交。

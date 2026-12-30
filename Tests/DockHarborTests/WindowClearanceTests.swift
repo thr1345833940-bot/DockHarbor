@@ -66,6 +66,13 @@ import Testing
         let adjusted = WindowClearance.adjustedFrame(
             window: straddling, obstacle: obstacle, allScreens: [top, bottom], canResize: true)
         #expect(adjusted == nil)
+
+        // Slight overshoot (e.g. 12pt past the bottom of the upper display) is NOT intentional
+        // straddling and should still be clamped above the bar.
+        let slightOvershoot = CGRect(x: 200, y: 25, width: 600, height: 887) // maxY = 912
+        let clamped = WindowClearance.adjustedFrame(
+            window: slightOvershoot, obstacle: obstacle, allScreens: [top, bottom], canResize: true)
+        #expect(clamped == CGRect(x: 200, y: 25, width: 600, height: 843))
     }
 
     @Test func clearWindowNeedsNoAdjustment() {
@@ -103,5 +110,15 @@ import Testing
             (103, CGRect(x: 5096, y: 25, width: 768, height: 1415)),  // splits3 has no obstacle
         ]
         #expect(WindowClearance.intrudingPIDs(windows: windows, obstacles: obstacles, screens: screens) == [102])
+    }
+
+    @Test func eligibleSubroleAcceptsStandardAndFramelessMainWindowsButRejectsDialogsAndStrips() {
+        #expect(WindowClearance.isEligibleSubrole("AXStandardWindow", size: CGSize(width: 120, height: 80)))
+        #expect(WindowClearance.isEligibleSubrole("AXUnknown", size: CGSize(width: 1146, height: 1410)))
+        #expect(WindowClearance.isEligibleSubrole(nil, size: CGSize(width: 800, height: 600)))
+        #expect(!WindowClearance.isEligibleSubrole("AXUnknown", size: CGSize(width: 1146, height: 32)))
+        #expect(!WindowClearance.isEligibleSubrole("AXDialog", size: CGSize(width: 800, height: 600)))
+        #expect(!WindowClearance.isEligibleSubrole("AXSystemDialog", size: CGSize(width: 800, height: 600)))
+        #expect(!WindowClearance.isEligibleSubrole("AXFloatingWindow", size: CGSize(width: 800, height: 600)))
     }
 }

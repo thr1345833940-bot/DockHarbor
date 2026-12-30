@@ -116,6 +116,35 @@ import Testing
         #expect(appItem.sizeBytes > 0)
     }
 
+    @Test func siblingProductAndSharedCopyAreProtectedAndHeuristicsRequireReview() throws {
+        let (_, home, appURL, cleanup) = try makeSandbox()
+        defer { cleanup() }
+        let lib = home.appendingPathComponent("Library")
+        let paths = [
+            "Application Support/MyCoolApp",
+            "Caches/com.example.mycoolapp",
+            "Caches/com.example.mycoolapp-ide",
+            "Caches/com.example.mycoolapp.extra",
+            "Preferences/ByHost/com.example.mycoolapp.12345678-1234-1234-1234-123456789012.plist",
+        ]
+        for path in paths {
+            try FileManager.default.createDirectory(at: lib.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        let target = AppUninstallerService.inspect(appURL: appURL)
+        var sibling = CatalogEntry(url: home.appendingPathComponent("MyCoolApp IDE.app"), name: "MyCoolApp IDE")
+        sibling.bundleID = "com.example.mycoolapp-ide"
+        let items = AppUninstallerService.scan(target: target, homeDirectory: home, otherApplications: [sibling])
+        #expect(!items.contains { $0.displayName == "com.example.mycoolapp-ide" })
+        #expect(items.first { $0.displayName == "MyCoolApp" }?.isSelected == false)
+        #expect(items.first { $0.displayName == "MyCoolApp" }?.requiresReview == true)
+        #expect(items.first { $0.displayName == "com.example.mycoolapp.extra" }?.isSelected == false)
+        #expect(items.first { $0.displayName == "com.example.mycoolapp" }?.isSelected == true)
+        #expect(items.first { $0.displayName.contains("12345678") }?.isSelected == true)
+        sibling.bundleID = target.bundleID
+        let shared = AppUninstallerService.scan(target: target, homeDirectory: home, otherApplications: [sibling])
+        #expect(shared.map(\.kind) == [.application])
+    }
+
     @Test func genericNamesDoNotTriggerLooseLeftoverMatching() {
         #expect(!AppUninstallerService.isSafeNameForMatching("Mail"))
         #expect(!AppUninstallerService.isSafeNameForMatching("App"))

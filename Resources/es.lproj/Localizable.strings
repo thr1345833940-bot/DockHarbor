@@ -35,7 +35,7 @@
 "Add apps from All Apps or use the desktop menu." = "Añade apps desde Todas las apps o desde el menú del escritorio.";
 "Add to Desktop" = "Añadir al escritorio";
 "Add to Medium Apps" = "Añadir a apps ocasionales";
-"Align icons" = "Alinear iconos";
+"All" = "Todo";
 "All Apps" = "Todas las apps";
 "All Displays" = "Todas las pantallas";
 "Also list System Settings, folders and power actions" = "Incluir Ajustes del Sistema, carpetas y acciones de energía";
@@ -60,7 +60,6 @@
 "Auto-hide" = "Ocultar automáticamente";
 "Auto-hide the Bar" = "Ocultar la barra automáticamente";
 "Badges" = "Globos";
-"Behaviour" = "Comportamiento";
 "Big" = "Grande";
 "Books" = "Libros";
 "Bottom" = "Abajo";
@@ -91,6 +90,7 @@
 "Custom" = "Personalizado";
 "Custom Colour" = "Color personalizado";
 "Custom Icons Folder…" = "Carpeta de iconos personalizados…";
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "Los comandos personalizados de insignias y progreso se configuran en badges.json y progress.json dentro de la carpeta de configuración.";
 "Custom Shortcut" = "Atajo personalizado";
 "Custom shortcut" = "Atajo personalizado";
 "Dark" = "Oscuro";
@@ -145,7 +145,7 @@
 "Export Desktop Layout" = "Exportar disposición del escritorio";
 "Export Layout…" = "Exportar disposición…";
 "Export Settings…" = "Exportar ajustes…";
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "Exporta los ajustes a un archivo que puedes importar en otro Mac. Importar o restaurar valores no cambia los ajustes del Dock del sistema ni los elementos fijados, nombres, iconos y fuentes de globos o progreso.\n\nLa disposición incluye elementos fijados, nombres y orden de las pilas. Importarla sustituye los actuales. Se localizan las apps por identidad y los archivos del directorio personal por su ubicación relativa. Se omiten los elementos ausentes y se te informa.";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "Exporta los ajustes a un archivo que puedes importar en otro Mac. Importar o restaurar valores no cambia los ajustes del Dock del sistema ni los elementos fijados, nombres, iconos y fuentes de globos o progreso.\n\nLa disposición incluye elementos fijados, nombres y orden de las pilas. Importarla sustituye los actuales. Se localizan las apps por identidad y los archivos del directorio personal por su ubicación relativa. Se omiten los elementos ausentes y se te informa.";
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "Discos externos, imágenes de disco y servidores junto a la papelera, con la opción Expulsar.";
 "Familiar from other launchers. Replaces ⌥Space's non-breaking space." = "Como en otros lanzadores. Sustituye el espacio de no separación de ⌥Espacio.";
 "Favourites" = "Favoritos";
@@ -156,6 +156,9 @@
 "Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder, Mail y otras apps que siguen abiertas tras cerrar su última ventana pierden el indicador de ejecución hasta que abren otra. Las apps abiertas que están ocultas pasan al menú «Apps ocultas» al final de la barra. La app activa siempre permanece marcada. Las ventanas en otro escritorio no son visibles desde este, por lo que una app con todas sus ventanas en otro espacio queda sin marcar hasta que cambias a ella.";
 "Fit to Icons" = "Ajustar a los iconos";
 "Folder Size" = "Tamaño de carpeta";
+"Small · 1×1" = "Pequeño · 1×1";
+"Medium · 2×1" = "Mediano · 2×1";
+"Large · 2×2" = "Grande · 2×2";
 "Folders" = "Carpetas";
 "Food & Drink" = "Comida y bebida";
 "Force Eject" = "Forzar expulsión";
@@ -166,7 +169,6 @@
 "Full Screen" = "Pantalla completa";
 "Full Width" = "Ancho completo";
 "Games" = "Juegos";
-"General" = "General";
 "Give each window its own button" = "Mostrar un botón por ventana";
 "Gives the bar the shape of one of its designs, as the tiles in Settings do." = "Aplica a la barra la forma de uno de los diseños disponibles en Ajustes.";
 "Granted" = "Concedido";
@@ -191,7 +193,6 @@
 "How rounded the bar's corners are." = "Ajusta cuánto se redondean las esquinas de la barra.";
 "Icon padding" = "Margen del icono";
 "Icon spacing" = "Espaciado de iconos";
-"Icons" = "Iconos";
 "Icons Only" = "Solo iconos";
 "Icons with Labels" = "Iconos con etiquetas";
 "Import Desktop Layout" = "Importar disposición del escritorio";
@@ -344,7 +345,6 @@
 "Right-click an app for Open Recent. Without this, DockHarbor reads the app's own File ▸ Open Recent menu, which needs the app running and Accessibility. The Dock's lists have every app, running or not, but macOS keeps them behind Full Disk Access — which lets DockHarbor read any file you can. Nothing else in DockHarbor needs it except an exact count of the Trash." = "Haz clic derecho en una app para abrir archivos recientes. Sin esta opción, DockHarbor lee el menú Archivo ▸ Abrir recientes de la app en ejecución con Accesibilidad. Las listas del Dock abarcan todas las apps, pero requieren acceso total al disco, que permite leer los archivos accesibles para ti. Su otro uso es obtener el recuento exacto de la papelera.";
 "Rows" = "Filas";
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "Solo se mide mientras mantienes las teclas. Incluye procesos auxiliares; las pestañas de Safari se excluyen porque macOS las asigna a launchd.";
-"Scale" = "Escala";
 "Scroll on an app to step through its windows" = "Desplazarse sobre una app para cambiar de ventana";
 "Search %@" = "Buscar %@";
 "Separators only show while the order is As Arranged." = "Los separadores solo aparecen en el orden manual.";
@@ -510,3 +510,55 @@
 "Items will be moved to the Trash so you can restore them later." = "Los elementos se trasladarán a la papelera para que puedas restaurarlos más tarde.";
 "Select All" = "Seleccionar todo";
 "Deselect All" = "Deseleccionar todo";
+
+"Review before removing" = "Verificar antes de eliminar";
+
+"Appearance & Layout" = "Apariencia y diseño";
+
+"Bar Contents" = "Contenido de la barra";
+
+"Windows & Interaction" = "Ventanas e interacción";
+
+"Displays & Full Screen" = "Pantallas y pantalla completa";
+
+"Launcher" = "Lanzador";
+
+"General & System" = "General y sistema";
+
+"Bar Height" = "Altura de la barra";
+
+"Bar Width" = "Anchura de la barra";
+
+"Button Style" = "Estilo de botones";
+
+"Alignment" = "Alineación";
+
+"More Information" = "Más información";
+
+"Windows" = "Ventanas";
+
+"Display Override" = "Ajustes específicos de pantalla";
+
+"Overridden" = "Personalizado";
+
+"Advanced Configuration" = "Configuración avanzada";
+
+"Application Scan Folders" = "Carpetas de búsqueda de aplicaciones";
+
+"Configuration Folder" = "Carpeta de configuración";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "Permite listar ventanas, evitar solapamientos, detectar pantalla completa, usar el atajo Command derecho, mostrar insignias y destacar avisos.";
+
+"Control Finder" = "Controlar Finder";
+
+"Needed only to empty the Trash." = "Solo se necesita para vaciar la papelera.";
+
+"Accessibility" = "Accesibilidad";
+
+"Screen Recording" = "Grabación de pantalla";
+
+"Needed only to preview a window on hover." = "Solo se necesita para previsualizar ventanas al pasar el puntero.";
+
+"Full Disk Access" = "Acceso total al disco";
+
+"Needed only for full recent-document lists and an exact Trash count." = "Solo se necesita para listas completas de documentos recientes y un recuento exacto de la papelera.";

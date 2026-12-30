@@ -96,9 +96,12 @@ struct DockItem: Identifiable, Equatable {
     var isUnmarked: Bool = false
     /// Whether this folder cell is DockHarbor's own Medium Apps stack.
     var isMediumAppsFolder: Bool = false
+    /// Actual windows represented by a collapsed task on this display.
+    var groupedWindows: [WindowRef] = []
 
     var id: String {
-        switch kind {
+        if case .app(let ref) = kind, !groupedWindows.isEmpty, let pid { return "group:\(pid):\(ref.bundleID)" }
+        return switch kind {
         // The first copy keeps the bundle's own id, which is what pins and stored arrangements are
         // matched against; only further copies carry their process.
         case .app(let ref): instance.map { "app:\(ref.bundleID)#\($0)" } ?? "app:\(ref.bundleID)"
@@ -142,7 +145,7 @@ struct DockItem: Identifiable, Equatable {
     var displayName: String {
         switch kind {
         case .app(let ref): customName ?? ref.name
-        case .window(_, let window): window.title
+        case .window(_, let window): window.displayTitle
         case .folder(let url): customName ?? (isMediumAppsFolder ? String(localized: "Medium Apps") : url.lastPathComponent)
         case .file(let url): customName ?? url.lastPathComponent
         case .separator: ""
@@ -167,9 +170,10 @@ struct DockItem: Identifiable, Equatable {
     }
 
     private var unstyledHoverTitle: String {
-        switch kind {
+        if groupedWindows.count > 1 { return "\(displayName) (\(groupedWindows.count))" }
+        return switch kind {
         case .window(let ref, let window):
-            window.title.isEmpty ? ref.name : window.title
+            window.title.isEmpty ? ref.name : window.displayTitle
         case .app:
             windowTitle.map { $0.isEmpty ? displayName : $0 } ?? displayName
         case .folder, .file, .volume:
@@ -259,7 +263,7 @@ struct DockItem: Identifiable, Equatable {
     /// Items that open a menu on a plain click rather than launching something.
     var opensMenuOnClick: Bool {
         if case .folder = kind { return true }
-        return isAppsMenu || isOverflow
+        return isAppsMenu || isOverflow || (isApp && isRunning && !isPinLauncher && windowCount > 1)
     }
 
     /// Whether a file dragged onto this cell means something (open-with, or trash).

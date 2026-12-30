@@ -456,7 +456,7 @@ struct Settings: Codable, Equatable, Sendable {
     /// Off by default for the same reason the slot keys are: watching for a chord means a timer, and
     /// a timer for a feature nobody asked for is a battery cost nobody agreed to.
     var activityOverlayEnabled: Bool = false
-    var fullScreenBehavior: FullScreenBehavior = .show
+    var fullScreenBehavior: FullScreenBehavior = .revealOnHover
     /// In full-width labelled mode, give every window its own button instead of one per app.
     ///
     /// The Windows "never combine" behaviour. Only meaningful where there is room for a title, so it

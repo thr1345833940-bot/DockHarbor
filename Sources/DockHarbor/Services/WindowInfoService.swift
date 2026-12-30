@@ -34,6 +34,7 @@ final class WindowInfoService {
     var tracksDisplays = false {
         didSet {
             guard tracksDisplays != oldValue else { return }
+            scanGeneration &+= 1
             refresh()
         }
     }
@@ -49,12 +50,24 @@ final class WindowInfoService {
         fullScreenByPID.values.reduce(into: Set<CGDirectDisplayID>()) { $0.formUnion($1) }
     }
 
-    private var fullScreenByPID: [pid_t: Set<CGDirectDisplayID>] = [:]
+    private(set) var fullScreenByPID: [pid_t: Set<CGDirectDisplayID>] = [:]
 
+    /// Testability seams (nil in production) for deterministic coalescing & staleness tests.
+    var isTrustedOverride: (() -> Bool)?
+    var trackedAppOverride: ((pid_t) -> (fallbackTitle: String, isRegular: Bool)?)?
+    var frontmostPIDOverride: (() -> pid_t?)?
+    var processScannerOverride: (@Sendable (pid_t, Bool) -> ProcessWindowScan)?
+
+    private var effectiveTrusted: Bool { isTrustedOverride?() ?? service.isTrusted }
     private let service: WindowService
     private let observer = WindowObserver()
     private let scanQueue = DispatchQueue(label: "com.dockharbor.window-info", qos: .userInitiated)
     private var isScanning = false
+    private var scanGeneration: UInt64 = 0
+    /// Per-PID staleness counters bumped on app activation or window destruction so rapid focus
+    /// switches invalidate only the affected processes instead of discarding an entire sweep.
+    private var pidGenerations: [pid_t: UInt64] = [:]
+    private var stopped = false
     private var lastActivePID: pid_t?
     private var pending: DispatchWorkItem?
     private var pendingPIDs: Set<pid_t> = []
@@ -78,6 +91,10 @@ final class WindowInfoService {
     /// Short enough to feel immediate, long enough to coalesce the burst of notifications that
     /// arrives when a window opens.
     private static let debounce: TimeInterval = 0.03
+    /// Slightly longer coalescing window for `didActivateApplicationNotification` so rapid
+    /// ⌘⇥ app switching collapses into one AX refresh instead of invalidating and re-running
+    /// in-flight scans on every hop.
+    private static let activationDebounce: TimeInterval = 0.09
     /// An app slower than this is one badly behaved application away from making the safety sweep
     /// cost real CPU. Measured on this machine: every native app answered in 0–4ms, while one
     /// non-native app took 280–330ms on its own.
@@ -99,7 +116,7 @@ final class WindowInfoService {
     /// never waits for the answer.
     private static let probeTimeout: Float = 2
 
-    init(windows: WindowService) {
+    init(windows: WindowService, startImmediately: Bool = true) {
         self.service = windows
         // The observer knows *which* app changed, so only that app needs re-reading. This is what
         // keeps one slow application from delaying every other app's updates.
@@ -113,6 +130,11 @@ final class WindowInfoService {
             }
             self.scheduleRefresh(pid: pid)
         }
+        observer.onDestroyed = { [weak self] pid, element in
+            guard let self else { return }
+            self.pidGenerations[pid, default: 0] &+= 1
+            self.service.forgetWindow(pid: pid, element: element)
+        }
         observer.onGeometryChange = { [weak self] pid in
             guard let self else { return }
             self.onWindowGeometryChange?(pid)
@@ -125,8 +147,13 @@ final class WindowInfoService {
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
         ] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleRefresh() }
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let terminatedPID = name == NSWorkspace.didTerminateApplicationNotification
+                    ? (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier : nil
+                MainActor.assumeIsolated {
+                    if let terminatedPID { self?.service.forgetWindowProcess(terminatedPID) }
+                    self?.scheduleRefresh()
+                }
             })
         }
         lastActivePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -136,14 +163,7 @@ final class WindowInfoService {
             let activatedPID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
                 .processIdentifier
             MainActor.assumeIsolated {
-                guard let self else { return }
-                let previous = self.lastActivePID
-                self.lastActivePID = activatedPID
-                // Only refresh the app losing focus and the app gaining focus rather than sweeping
-                // every running process on every app switch.
-                if let previous { self.scheduleRefresh(pid: previous) }
-                if let activatedPID { self.scheduleRefresh(pid: activatedPID) }
-                if previous == nil && activatedPID == nil { self.scheduleRefresh() }
+                self?.handleApplicationActivation(activatedPID: activatedPID)
             }
         })
         // Rearranging the displays moves windows between them, and can change whether there is more
@@ -154,11 +174,12 @@ final class WindowInfoService {
             MainActor.assumeIsolated { self?.scheduleRefresh() }
         }
 
-        poll = Poll(every: WindowInfoService.pollInterval, tolerance: 0.5) { [weak self] in
-            self?.refresh()
+        if startImmediately {
+            poll = Poll(every: WindowInfoService.pollInterval, tolerance: 0.5) { [weak self] in
+                self?.refresh()
+            }
+            refresh()
         }
-
-        refresh()
     }
 
     deinit {
@@ -168,7 +189,26 @@ final class WindowInfoService {
     }
 
     func stopObserving() {
+        stopped = true
+        scanGeneration &+= 1
+        pending?.cancel()
+        poll?.invalidate()
         observer.stopAll()
+    }
+
+    func handleApplicationActivation(activatedPID: pid_t?) {
+        guard !stopped else { return }
+        let previous = lastActivePID
+        lastActivePID = activatedPID
+        if previous != activatedPID {
+            if let previous { pidGenerations[previous, default: 0] &+= 1 }
+            if let activatedPID { pidGenerations[activatedPID, default: 0] &+= 1 }
+        }
+        // Only refresh the app losing focus and the app gaining focus, coalesced over
+        // `activationDebounce` so rapid Cmd+Tab switching does not trigger retry storms.
+        if let previous { scheduleRefresh(pid: previous, delay: Self.activationDebounce) }
+        if let activatedPID { scheduleRefresh(pid: activatedPID, delay: Self.activationDebounce) }
+        if previous == nil && activatedPID == nil { scheduleRefresh(delay: Self.activationDebounce) }
     }
 
     func windows(for pid: pid_t?) -> [WindowRef] {
@@ -180,24 +220,30 @@ final class WindowInfoService {
 
     /// - Parameter pid: the one app to re-read. `nil` means the set of running apps may itself
     ///   have changed, so everything is swept.
-    func scheduleRefresh(pid: pid_t? = nil) {
-        if let pid { pendingPIDs.insert(pid) } else { pendingFullSweep = true }
+    func scheduleRefresh(pid: pid_t? = nil, delay: TimeInterval = WindowInfoService.debounce) {
+        guard !stopped else { return }
+        if let pid { pendingPIDs.insert(pid) } else {
+            scanGeneration &+= 1
+            pendingFullSweep = true
+        }
 
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.flushPending() }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + WindowInfoService.debounce, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func flushPending() {
+        pending?.cancel()
+        pending = nil
         guard !isScanning else { return }
         let pids = pendingPIDs
         let full = pendingFullSweep
         pendingPIDs = []
         pendingFullSweep = false
-        if full { refresh() } else { refresh(pids: pids) }
+        if full { refresh() } else if !pids.isEmpty { refresh(pids: pids) }
     }
 
     private struct ScanTarget: Sendable {
@@ -217,12 +263,12 @@ final class WindowInfoService {
 
     /// Re-reads just these apps off the main thread, leaving every other app's cached windows alone.
     func refresh(pids: Set<pid_t>) {
-        guard service.isTrusted, !pids.isEmpty else { return }
+        guard !stopped, effectiveTrusted, !pids.isEmpty else { return }
         if isScanning {
             pendingPIDs.formUnion(pids)
             return
         }
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontmost = frontmostPIDOverride?() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         let elsewhere = offSpacePIDs?() ?? []
         let accessory = accessoryPIDs?() ?? []
         let defaultWindowTitle = String(
@@ -232,6 +278,19 @@ final class WindowInfoService {
         var ownRefs: [WindowRef]?
         var targets: [ScanTarget] = []
         for pid in pids {
+            if let trackedAppOverride {
+                guard let info = trackedAppOverride(pid) else {
+                    removed.insert(pid)
+                    continue
+                }
+                targets.append(ScanTarget(
+                    pid: pid,
+                    fallbackTitle: info.fallbackTitle,
+                    includeFocus: pid == frontmost,
+                    includingOffSpace: elsewhere.contains(pid),
+                    tracksDialogs: info.isRegular))
+                continue
+            }
             guard let app = NSRunningApplication(processIdentifier: pid),
                   WindowInfoService.isTracked(
                     policy: app.activationPolicy, pid: pid, accessory: accessory)
@@ -276,27 +335,46 @@ final class WindowInfoService {
         let includeDisplays = wantsDisplays
         let displayBounds = displayBoundsSnapshot()
         let scanner = service
+        let customScanner = processScannerOverride
+        let generation = scanGeneration
+        let pidGenSnapshot = Dictionary(uniqueKeysWithValues: scanTargets.map {
+            ($0.pid, pidGenerations[$0.pid, default: 0])
+        })
         scanQueue.async { [weak self] in
             var results: [(ScanTarget, ProcessWindowScan)] = []
             results.reserveCapacity(scanTargets.count)
             for target in scanTargets {
-                let scan = scanner.scanProcessOffMain(
-                    pid: target.pid,
-                    fallbackTitle: target.fallbackTitle,
-                    includeFocus: target.includeFocus,
-                    includingOffSpace: target.includingOffSpace,
-                    includingDisplays: includeDisplays,
-                    tracksDialogs: target.tracksDialogs,
-                    displayBounds: displayBounds)
+                let scan: ProcessWindowScan
+                if let customScanner {
+                    scan = customScanner(target.pid, target.includeFocus)
+                } else {
+                    scan = scanner.scanProcessOffMain(
+                        pid: target.pid,
+                        fallbackTitle: target.fallbackTitle,
+                        includeFocus: target.includeFocus,
+                        includingOffSpace: target.includingOffSpace,
+                        includingDisplays: includeDisplays,
+                        tracksDialogs: target.tracksDialogs,
+                        displayBounds: displayBounds)
+                }
                 results.append((target, scan))
             }
             let completed = results
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isScanning = false
+                guard !self.stopped else { return }
+                guard generation == self.scanGeneration, self.effectiveTrusted else {
+                    self.pendingPIDs.formUnion(scanTargets.map(\.pid))
+                    self.pendingPIDs.formUnion(removedPIDs)
+                    if ownWindowRefs != nil { self.pendingPIDs.insert(WindowService.ownPID) }
+                    if self.effectiveTrusted, self.pending == nil { self.flushPending() }
+                    return
+                }
                 var next = self.windowsByPID
                 var dialogs = self.dialogPIDs
                 var fullScreen = self.fullScreenByPID
+                var stalePIDs: Set<pid_t> = []
                 for pid in removedPIDs {
                     next.removeValue(forKey: pid)
                     dialogs.remove(pid)
@@ -308,12 +386,19 @@ final class WindowInfoService {
                     fullScreen.removeValue(forKey: WindowService.ownPID)
                 }
                 for (target, scan) in completed {
+                    if self.pidGenerations[target.pid, default: 0] != pidGenSnapshot[target.pid, default: 0] {
+                        stalePIDs.insert(target.pid)
+                        continue
+                    }
                     next[target.pid] = scan.refs
                     self.recordScan(scan, for: target.pid, dialogs: &dialogs, fullScreen: &fullScreen)
-                    self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                    if customScanner == nil {
+                        self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                    }
                 }
                 self.publish(next, dialogs: dialogs, fullScreen: fullScreen)
-                if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
+                if !stalePIDs.isEmpty { self.pendingPIDs.formUnion(stalePIDs) }
+                if self.pending == nil && (self.pendingFullSweep || !self.pendingPIDs.isEmpty) {
                     self.flushPending()
                 }
             }
@@ -336,7 +421,9 @@ final class WindowInfoService {
     }
 
     func refresh() {
+        guard !stopped else { return }
         guard service.isTrusted else {
+            scanGeneration &+= 1
             guard !windowsByPID.isEmpty || !dialogPIDs.isEmpty || !fullScreenByPID.isEmpty
                 || !unresponsivePIDs.isEmpty
             else { return }
@@ -410,6 +497,10 @@ final class WindowInfoService {
         let includeDisplays = wantsDisplays
         let displayBounds = displayBoundsSnapshot()
         let scanner = service
+        let generation = scanGeneration
+        let pidGenSnapshot = Dictionary(uniqueKeysWithValues: scanTargets.map {
+            ($0.pid, pidGenerations[$0.pid, default: 0])
+        })
         scanQueue.async { [weak self] in
             var results: [(ScanTarget, ProcessWindowScan)] = []
             results.reserveCapacity(scanTargets.count)
@@ -428,10 +519,26 @@ final class WindowInfoService {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isScanning = false
+                guard !self.stopped else { return }
+                guard generation == self.scanGeneration, self.service.isTrusted else {
+                    self.pendingFullSweep = true
+                    if self.service.isTrusted, self.pending == nil { self.flushPending() }
+                    return
+                }
                 var next = baseWindows
                 var dialogs = baseDialogs
                 var fullScreen = baseFullScreen
+                var stalePIDs: Set<pid_t> = []
                 for (target, scan) in completed {
+                    if self.pidGenerations[target.pid, default: 0] != pidGenSnapshot[target.pid, default: 0] {
+                        // Preserve prior cached windows while waiting for this PID's fresh scan so
+                        // its cell does not flicker away mid-switch.
+                        if let existing = self.windowsByPID[target.pid] { next[target.pid] = existing }
+                        if self.dialogPIDs.contains(target.pid) { dialogs.insert(target.pid) }
+                        if let fs = self.fullScreenByPID[target.pid] { fullScreen[target.pid] = fs }
+                        stalePIDs.insert(target.pid)
+                        continue
+                    }
                     next[target.pid] = scan.refs
                     self.recordScan(scan, for: target.pid, dialogs: &dialogs, fullScreen: &fullScreen)
                     self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
@@ -440,7 +547,8 @@ final class WindowInfoService {
                     }
                 }
                 self.publish(next, dialogs: dialogs, fullScreen: fullScreen)
-                if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
+                if !stalePIDs.isEmpty { self.pendingPIDs.formUnion(stalePIDs) }
+                if self.pending == nil && (self.pendingFullSweep || !self.pendingPIDs.isEmpty) {
                     self.flushPending()
                 }
             }

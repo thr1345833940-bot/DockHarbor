@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import DockHarbor
 
@@ -63,17 +64,17 @@ private func fixture() -> (roots: [URL], cleanup: () -> Void) {
     #expect(!entries.contains { $0.url?.path.contains(".app/Contents") == true })
 }
 
-/// A background agent has no window and no reason to be in a launcher, and there are more of them
-/// installed than there are apps. They also carry no category, so leaving them in would make
-/// "Other" the biggest group in the list.
-@Test func backgroundAgentsAreLeftOut() {
+/// Truly background-only daemons (`LSBackgroundOnly`) are excluded from the launcher, while
+/// menu-bar / accessory UI apps (`LSUIElement`, such as Splits, Telas, Zones, Snipaste) are real
+/// user-launchable applications and remain listed.
+@Test func backgroundOnlyDaemonsAreExcludedWhileMenuBarUIAppsAreKept() {
     let (roots, cleanup) = fixture()
     defer { cleanup() }
     write(plist: ["LSUIElement": true], into: roots[0].appendingPathComponent("Zebra.app"))
     write(plist: ["LSBackgroundOnly": "1"], into: roots[0].appendingPathComponent("Alpha.app"))
 
     let names = AppCatalog.scan(roots: roots, extras: []).map(\.name)
-    #expect(!names.contains("Zebra"))
+    #expect(names.contains("Zebra"))
     // A separate Alpha installation without the background-only flag still belongs in the catalog.
     let alpha = AppCatalog.scan(roots: roots, extras: []).filter { $0.name == "Alpha" }
     #expect(alpha.count == 1)
@@ -114,4 +115,41 @@ private func write(plist: [String: Any], into bundle: URL) {
     let data = try? PropertyListSerialization.data(
         fromPropertyList: plist, format: .xml, options: 0)
     try? data?.write(to: contents.appendingPathComponent("Info.plist"))
+}
+
+
+@MainActor
+@Test func explicitUninstallCannotRepublishAnInFlightCatalogSnapshot() async {
+    let url = URL(fileURLWithPath: "/Applications/FixtureRemoved.app")
+    let entry = CatalogEntry(url: url, name: "FixtureRemoved")
+    let gate = DispatchSemaphore(value: 0)
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let service = AppCatalogService { _ in
+        let first = count.withLock { value in
+            value += 1
+            return value == 1
+        }
+        if first {
+            _ = gate.wait(timeout: .now() + 3)
+            return [entry]
+        }
+        return []
+    }
+    var publishedRemoved = false
+    service.onChange = { if service.entries.contains(entry) { publishedRemoved = true } }
+    defer { service.onChange = nil; gate.signal() }
+    service.refreshIfStale()
+    for _ in 0..<100 where count.withLock({ $0 }) == 0 {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(count.withLock { $0 } == 1)
+    service.forget(url: url)
+    gate.signal()
+    for _ in 0..<100 where count.withLock({ $0 }) < 2 {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(count.withLock { $0 } >= 2)
+    #expect(!publishedRemoved)
+    #expect(service.entries.isEmpty)
 }

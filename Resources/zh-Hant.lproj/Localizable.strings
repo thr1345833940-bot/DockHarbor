@@ -35,7 +35,7 @@
 "Add apps from All Apps or use the desktop menu." = "從全部應用新增應用，或使用桌面選單。";
 "Add to Desktop" = "新增到桌面";
 "Add to Medium Apps" = "加入中頻應用";
-"Align icons" = "對齊圖示";
+"All" = "全部";
 "All Apps" = "所有應用";
 "All Displays" = "所有顯示器";
 "Also list System Settings, folders and power actions" = "還列出系統設定、資料夾和電源操作";
@@ -60,7 +60,6 @@
 "Auto-hide" = "自動隱藏";
 "Auto-hide the Bar" = "自動隱藏欄";
 "Badges" = "徽章";
-"Behaviour" = "行為";
 "Big" = "大";
 "Books" = "書籍";
 "Bottom" = "底部";
@@ -91,6 +90,7 @@
 "Custom" = "自定";
 "Custom Colour" = "自定顏色";
 "Custom Icons Folder…" = "自定圖示資料夾…";
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "自訂角標與進度命令在設定資料夾中的 badges.json 與 progress.json 內設定。";
 "Custom Shortcut" = "自訂快速鍵";
 "Custom shortcut" = "自定義快速鍵";
 "Dark" = "深色";
@@ -145,7 +145,7 @@
 "Export Desktop Layout" = "匯出桌面佈局";
 "Export Layout…" = "匯出佈局…";
 "Export Settings…" = "匯出設定…";
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "匯出會將設定儲存為一個檔案，供你留存或帶到另一臺 Mac；匯入則可從檔案恢復設定。匯入或恢復預設設定都不會更改“系統 Dock”頁籤，也不會更改單獨儲存在檔案中的內容：固定項目、名稱、圖示，以及徽標和進度來源。\n\n佈局包含你固定的項目、為它們設定的名稱和排列順序。匯入佈局會替換當前固定的項目。應用按應用本身識別，而不是按路徑；主資料夾中的檔案和資料夾則按所在位置識別。因此，從另一臺 Mac 匯出的佈局也能在此處找到對應項目。此 Mac 上不存在的項目會跳過，並會告知你具體內容。";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "匯出會將設定儲存為一個檔案，供你留存或帶到另一臺 Mac；匯入則可從檔案恢復設定。匯入或恢復預設設定都不會更改“系統 Dock”頁籤，也不會更改單獨儲存在檔案中的內容：固定項目、名稱、圖示，以及徽標和進度來源。\n\n佈局包含你固定的項目、為它們設定的名稱和排列順序。匯入佈局會替換當前固定的項目。應用按應用本身識別，而不是按路徑；主資料夾中的檔案和資料夾則按所在位置識別。因此，從另一臺 Mac 匯出的佈局也能在此處找到對應項目。此 Mac 上不存在的項目會跳過，並會告知你具體內容。";
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "外部磁碟、磁碟映像和伺服器，位於“垃圾桶”旁邊，其選單中包含“彈出”。";
 "Familiar from other launchers. Replaces ⌥Space's non-breaking space." = "與其他啟動器相同，會替換 ⌥Space 快捷鍵。";
 "Favourites" = "個人收藏";
@@ -156,6 +156,9 @@
 "Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder、郵件等在關閉最後一個視窗後仍繼續執行的應用程式，會暫時移除執行指示器，直到再次開啟視窗。已隱藏的執行中應用程式會移至欄尾的「已隱藏的應用」選單。目前使用中的應用程式始終會顯示標記。其他桌面上的視窗無法從目前桌面偵測，因此所有視窗都在其他桌面上的應用程式在切換過去前不會顯示標記。";
 "Fit to Icons" = "適合圖示";
 "Folder Size" = "資料夾尺寸";
+"Small · 1×1" = "小 · 1×1";
+"Medium · 2×1" = "中 · 2×1";
+"Large · 2×2" = "大 · 2×2";
 "Folders" = "資料夾";
 "Food & Drink" = "食品和飲料";
 "Force Eject" = "強制推出";
@@ -166,7 +169,6 @@
 "Full Screen" = "全螢幕";
 "Full Width" = "鋪滿螢幕寬度";
 "Games" = "遊戲";
-"General" = "一般";
 "Give each window its own button" = "每個視窗單獨顯示一個按鈕";
 "Gives the bar the shape of one of its designs, as the tiles in Settings do." = "為欄提供其設計之一的形狀，就像“設定”中的圖塊一樣。";
 "Granted" = "已授權";
@@ -191,7 +193,6 @@
 "How rounded the bar's corners are." = "設定欄的圓角大小。";
 "Icon padding" = "圖示內邊距";
 "Icon spacing" = "圖示間距";
-"Icons" = "圖示";
 "Icons Only" = "僅顯示圖示";
 "Icons with Labels" = "顯示圖示和名稱";
 "Import Desktop Layout" = "匯入桌面佈局";
@@ -344,7 +345,6 @@
 "Right-click an app for Open Recent. Without this, DockHarbor reads the app's own File ▸ Open Recent menu, which needs the app running and Accessibility. The Dock's lists have every app, running or not, but macOS keeps them behind Full Disk Access — which lets DockHarbor read any file you can. Nothing else in DockHarbor needs it except an exact count of the Trash." = "右鍵點按應用即可檢視“最近開啟”。關閉此選項時，DockHarbor 會讀取該應用自己的“檔案 ▸ 開啟最近使用”選單；這需要應用正在執行，並且 DockHarbor 已獲輔助功能權限。Dock 的列表包含所有應用，無論其是否正在執行，但 macOS 要求完全磁碟訪問權限才能讀取這些列表。該權限也會允許 DockHarbor 讀取你有權訪問的任何檔案。除此之外，DockHarbor 只有在需要精確統計垃圾桶項目數時才需要此權限。";
 "Rows" = "行數";
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "僅在按下琴鍵時取樣。應用程式的輔助程序也會計入其中； Safari 的選項卡不能，因為 macOS 將它們提供給 launchd 而不是 Safari。";
-"Scale" = "縮放";
 "Scroll on an app to step through its windows" = "在應用上滾動以切換視窗";
 "Search %@" = "搜尋 %@";
 "Separators only show while the order is As Arranged." = "僅在“按手動排列”時顯示分隔線。";
@@ -510,3 +510,55 @@
 "Items will be moved to the Trash so you can restore them later." = "所選項目會移到垃圾桶，之後仍可還原。";
 "Select All" = "全選";
 "Deselect All" = "取消全選";
+
+"Review before removing" = "請確認歸屬後再移除";
+
+"Appearance & Layout" = "外觀與版面配置";
+
+"Bar Contents" = "列內容";
+
+"Windows & Interaction" = "視窗與互動";
+
+"Displays & Full Screen" = "顯示器與全螢幕";
+
+"Launcher" = "啟動器";
+
+"General & System" = "一般與系統";
+
+"Bar Height" = "列高度";
+
+"Bar Width" = "列寬度";
+
+"Button Style" = "按鈕樣式";
+
+"Alignment" = "對齊方式";
+
+"More Information" = "更多說明";
+
+"Windows" = "視窗";
+
+"Display Override" = "個別覆寫";
+
+"Overridden" = "已覆寫";
+
+"Advanced Configuration" = "進階設定";
+
+"Application Scan Folders" = "應用程式掃描資料夾";
+
+"Configuration Folder" = "設定資料夾";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "用於視窗列表、視窗避讓、全螢幕偵測、右 Command 快捷鍵、標記與注意力提示。";
+
+"Control Finder" = "控制 Finder";
+
+"Needed only to empty the Trash." = "僅用於清空垃圾桶。";
+
+"Accessibility" = "輔助使用";
+
+"Screen Recording" = "螢幕錄製";
+
+"Needed only to preview a window on hover." = "僅用於懸停視窗預覽。";
+
+"Full Disk Access" = "完整磁碟存取權限";
+
+"Needed only for full recent-document lists and an exact Trash count." = "僅用於完整的最近文件列表和精確的垃圾桶計數。";

@@ -64,6 +64,14 @@ enum WindowDiagnostics {
                 report += "    \(describe(window))\n"
             }
 
+            let refs = pid == WindowService.ownPID ? service.ownWindowRefs()
+                : service.windowRefs(for: pid, from: windows, includeFocus: pid == frontmost)
+            report += "  stable task references: \(refs.count)\n"
+            for ref in refs {
+                let number = ref.windowNumber.map(String.init) ?? "AX"
+                report += "    \(ref.id) server=\(number) focused=\(ref.isFocused) \(ref.displayTitle)\n"
+            }
+
             let server = serverWindows[pid] ?? []
             report += "  window server: \(server.count) plausible windows\n"
             for window in server {

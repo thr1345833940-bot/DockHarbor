@@ -205,3 +205,30 @@ private func wait(
     // silently degrades to "exactly zero, definitely".
     if !snapshot.isExact { #expect(Trash.modificationStamp() != nil) }
 }
+
+@Test func appleScriptErrorsMapToExpectedTrashErrors() {
+    let cancelled: NSDictionary = [NSAppleScript.errorNumber: -128]
+    if case .userCancelled = Trash.appleScriptError(cancelled) {} else {
+        Issue.record("Expected .userCancelled for -128")
+    }
+
+    let denied: NSDictionary = [NSAppleScript.errorNumber: -1743]
+    if case .notPermitted = Trash.appleScriptError(denied) {} else {
+        Issue.record("Expected .notPermitted for -1743")
+    }
+
+    let timedOut: NSDictionary = [NSAppleScript.errorNumber: -1712]
+    if case .timedOut = Trash.appleScriptError(timedOut) {} else {
+        Issue.record("Expected .timedOut for -1712")
+    }
+
+    let failed: NSDictionary = [
+        NSAppleScript.errorNumber: -1708,
+        NSAppleScript.errorBriefMessage: "Finder rejected event",
+    ]
+    if case .scriptFailed(let message) = Trash.appleScriptError(failed) {
+        #expect(message == "Finder rejected event")
+    } else {
+        Issue.record("Expected .scriptFailed for -1708")
+    }
+}

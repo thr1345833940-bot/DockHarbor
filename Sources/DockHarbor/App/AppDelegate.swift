@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         systemDock.installTerminationHandlers()
 
         running = RunningAppsService()
+        windowClearance.eligiblePIDs = { [weak self] in self?.running.visibleRegularPIDs ?? [] }
         running.accessoryPIDs = { [weak self] in self?.accessoryApps.pids ?? [] }
         model = DockModel(persistence: persistence, running: running, settings: settings)
 
@@ -77,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcher = LauncherPanelController(catalog: catalog, recents: recents)
         launcher.favorites = { [weak self] in self?.model.pinnedAppURLs() ?? [] }
         launcher.onShowSettings = { [weak self] in self?.statusItemDidShowPreferences() }
+        catalog.onIconsChanged = { [weak self] in self?.coordinator?.rebuildIcons() }
         catalog.refreshIfStale(maxAge: 0)
 
         trashWatcher = TrashWatcher()
@@ -139,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model.setWindows(self.windowInfo.windowsByPID)
             self.model.setUnresponsive(self.windowInfo.unresponsivePIDs)
             self.attention.setDialogPIDs(self.windowInfo.dialogPIDs)
-            self.fullScreen.setSweepDisplays(self.windowInfo.fullScreenDisplays)
+            self.fullScreen.setSweepDisplays(self.windowInfo.fullScreenByPID)
         }
         windowInfo.onSheet = { [weak self] pid in self?.attention.noteSheet(pid: pid) }
         windowInfo.onWindowGeometryChange = { [weak self] pid in
@@ -166,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.setOffSpaceWindows(spaceWindows.countsByPID)
         model.setWindows(windowInfo.windowsByPID)
+        model.onActivationIntent = { [weak self] in self?.windows.invalidateActivationRequest() }
         model.cycleWindows = { [weak self] pid, offset in
             self?.windows.cycleWindow(pid: pid, by: offset) ?? false
         }
@@ -396,7 +399,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.coordinator.toggleReveal()
         }
         hotKey.setSlots(settings.slotHotKeysEnabled ? settings.slotChord.modifiers : nil) { [weak self] slot in
-            self?.model.activateSlot(slot)
+            guard let self else { return }
+            if !self.coordinator.activateVisibleSlot(slot) { self.model.activateSlot(slot) }
         }
         hotKey.setFocus(settings.hotKeys(for: .focus).first) { [weak self] in self?.toggleBarKeyboard() }
         // The registerable combinations go to Carbon; the lone right ⌘ is watched for instead.
@@ -426,7 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the panel it is anchored to while the user is still typing into it.
         bar.beginInteraction()
         let opened = launcher.toggle(
-            anchor: anchor, edge: edge, screen: screen, returningTo: returnTo,
+            anchor: anchor, edge: edge, screen: screen, barFrame: coordinator.launcherBarFrame(for: bar.window), returningTo: returnTo,
             onDismiss: { [weak bar] in bar?.endInteraction() })
         if !opened { bar.endInteraction() }
     }
@@ -451,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let app, app != .current else { return }
                 self?.lastOtherApp = app
+                self?.windowClearance.noteGeometryChange(pid: app.processIdentifier)
             }
         }
     }
@@ -458,19 +463,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A file appearing in `Icons/` has to reach the cells, and the cells are rebuilt from the
     /// model — so the icons are pushed to the renderer and the bar is told to lay out again.
     private func applyIconOverrides() {
-        IconService.shared.setOverrides(iconOverrides.files)
+        IconService.shared.setOverrides(iconOverrides.files, forceRefresh: true)
         coordinator?.rebuildIcons()
+        launcher?.refreshIcons()
     }
 
     private func applyProgressTracking() {
+        progressService.isEnabled = settings.showProgress
         progressService.tracksMedia = settings.tracksMediaProgress
         if !settings.showProgress { fileProgress.stop() }
     }
 
-    /// The Dock's tiles are only worth reading while the bar is drawing badges. Configured
-    /// commands are not gated the same way: their poll is the file's own business, and turning the
-    /// badges back on should not mean waiting out a source's interval before its number returns.
+    /// Both the Dock's tiles and user-configured badge commands stop when badges are hidden so the
+    /// bar incurs zero background wakeups; turning badges back on runs an immediate tick.
     private func applyBadgeTracking() {
+        badgeService.isEnabled = settings.showBadges
         badgeService.readsDockBadges = settings.showBadges
     }
 
@@ -518,9 +525,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let limitation = DockReservationPolicy.limitation(
             screenMode: settings.screenMode, displayCount: NSScreen.screens.count,
             thickness: primary.totalThickness, barMayHide: barMayHide)
+        let parksDock = settings.suppressSystemDock && settings.reserveScreenSpace && limitation == nil && uniformCoverage
+        coordinator?.setCoveringParkedDock(parksDock)
         systemDock.apply(SystemDockController.Request(
             enabled: settings.suppressSystemDock,
-            reserveSpace: settings.reserveScreenSpace && limitation == nil && uniformCoverage,
+            reserveSpace: parksDock,
             edge: primary.edge,
             thickness: primary.totalThickness
         ))
@@ -546,19 +555,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.reassertBarsAfterDockChange()
             }
         })
+        dockWorkspaceObservers.append(workspace.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.windowClearance.scheduleFullSweep()
+                self?.reassertBarsAfterDockChange()
+            }
+        })
         dockScreenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyDockRequest() }
+            MainActor.assumeIsolated {
+                self?.applyDockRequest()
+                self?.reassertBarsAfterDockChange()
+            }
         }
     }
 
     private func reassertBarsAfterDockChange() {
-        for delay in [0.3, 1.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                self?.coordinator.reassertWindowOrder()
-            }
-        }
+        coordinator?.reassertWindowOrder()
     }
 }
 
@@ -593,6 +609,14 @@ extension AppDelegate: BarContentViewDelegate {
             }
             return menu
         }
+        if item.isApp, item.isRunning, item.windowCount > 1, !item.isPinLauncher {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            menu.minimumWidth = 180
+            addWindowChoices(to: menu, references: windowChoices(for: item), toggles: true)
+            // A stale app count has no targets; do not fall through to cycling an arbitrary window.
+            return menu
+        }
         guard case .folder(let url) = item.kind else { return nil }
         return stacks.menu(for: url, sort: item.stackSort)
     }
@@ -602,7 +626,7 @@ extension AppDelegate: BarContentViewDelegate {
     ) -> Bool {
         launcher.toggle(
             anchor: anchor, edge: coordinator.edge(for: view.window), screen: view.window?.screen,
-            returningTo: coordinator.keyboardReturnApp, onDismiss: onDismiss)
+            barFrame: coordinator.launcherBarFrame(for: view.window), returningTo: coordinator.keyboardReturnApp, onDismiss: onDismiss)
     }
 
     func barContent(_ view: BarContentView, didMove item: DockItem, toVisualIndex index: Int) {
@@ -672,11 +696,9 @@ extension AppDelegate: BarContentViewDelegate {
     /// Dropping before a cell means dropping before that same cell in the strip; past the last one
     /// means the end, which is where the unfiltered trailing group already is.
     private func modelIndex(of index: Int, on view: BarContentView) -> Int {
-        guard view.items.count != model.items.count else {
-            return index
-        }
         guard index < view.items.count else { return model.items.count }
-        let id = view.items[index].id
+        let item = view.items[index]
+        let id = item.groupedWindows.first?.id ?? item.id
         return model.items.firstIndex { $0.id == id } ?? model.items.count
     }
 
@@ -692,7 +714,7 @@ extension AppDelegate: BarContentViewDelegate {
     private func previewTarget(for item: DockItem) -> WindowRef? {
         if let window = item.windowReference { return window }
         guard let pid = item.pid else { return nil }
-        let windows = windowInfo.windows(for: pid)
+        let windows = item.groupedWindows.isEmpty ? windowInfo.windows(for: pid) : windowChoices(for: item)
         // Unreachable stand-ins name a window we hold nothing for; there is nothing to capture.
         return (windows.first(where: \.isFocused) ?? windows.first).flatMap {
             $0.isReachable ? $0 : nil
@@ -717,7 +739,7 @@ extension AppDelegate: BarContentViewDelegate {
             options.autoenablesItems = false
             options.addItem(action(
                 String(localized: "Keep in Bar", comment: "Menu item: pin this app so it stays when it quits"),
-                item, #selector(togglePin(_:)), state: item.isPinned))
+                item, #selector(togglePin(_:)), state: model.isPinned(item)))
             let inMediumApps = model.isInMediumApps(item)
             options.addItem(action(
                 inMediumApps
@@ -941,7 +963,7 @@ extension AppDelegate: BarContentViewDelegate {
 
     /// Window list, or the single affordance that leads to granting Accessibility.
     private func addWindowSection(to menu: NSMenu, for item: DockItem) {
-        guard let pid = item.pid else { return }
+        guard item.pid != nil else { return }
 
         guard windows.isTrusted else {
             menu.addItem(.separator())
@@ -958,24 +980,39 @@ extension AppDelegate: BarContentViewDelegate {
             return
         }
 
-        let list = windows.listableWindows(for: pid)
+        let list = windowChoices(for: item)
         guard !list.isEmpty else { return }
-        let fallback = item.displayName
         menu.addItem(.separator())
-        for (index, window) in list.enumerated() {
-            var title = window.title.isEmpty ? fallback : window.title
-            // A full-screen window has a space to itself, which is worth saying: picking it here
-            // switches spaces rather than raising a window in front of you.
+        addWindowChoices(to: menu, references: list, toggles: false)
+    }
+
+    private func windowChoices(for item: DockItem) -> [WindowRef] {
+        guard let pid = item.pid else { return [] }
+        let current = windowInfo.windows(for: pid)
+        if item.groupedWindows.isEmpty { return current }
+        return item.groupedWindows.compactMap { old in
+            if let live = current.first(where: { $0.id == old.id }) { return live }
+            if !old.isReachable, model.items.contains(where: { $0.id == old.id }) { return old }
+            return nil
+        }
+    }
+
+    private func addWindowChoices(to menu: NSMenu, references: [WindowRef], toggles: Bool) {
+        for window in references {
+            var title = window.displayTitle
             if window.isFullScreen {
-                title = String(
-                    localized: "\(title) (Full Screen)",
+                title = String(localized: "\(title) (Full Screen)",
                     comment: "Window menu entry for a window that has a Space to itself")
             }
             let entry = NSMenuItem(title: title, action: #selector(raiseWindow(_:)), keyEquivalent: "")
             entry.target = self
-            entry.representedObject = WindowChoice(pid: pid, index: index)
-            // Minimised windows are indented, the way the Dock's own window menu marks them.
+            entry.representedObject = WindowChoice(reference: window, toggles: toggles)
+            entry.isEnabled = window.isReachable
+            entry.state = window.isFocused ? .on : .off
             entry.indentationLevel = window.isMinimized ? 1 : 0
+            if window.isMinimized {
+                entry.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
+            }
             menu.addItem(entry)
         }
     }
@@ -1044,9 +1081,17 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     private final class WindowChoice: NSObject {
-        let pid: pid_t
-        let index: Int
-        init(pid: pid_t, index: Int) { self.pid = pid; self.index = index }
+        let reference: WindowRef
+        let toggles: Bool
+        init(reference: WindowRef, toggles: Bool) {
+            self.reference = reference
+            self.toggles = toggles
+        }
+    }
+
+    private final class GroupMenuChoice: NSObject {
+        let item: DockItem
+        init(_ item: DockItem) { self.item = item }
     }
 
     @objc private func requestAccessibility(_ sender: NSMenuItem) {
@@ -1057,10 +1102,9 @@ extension AppDelegate: BarContentViewDelegate {
 
     @objc private func raiseWindow(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? WindowChoice else { return }
-        // Re-read rather than caching AXUIElements: windows close while a menu is open.
-        let list = windows.listableWindows(for: choice.pid)
-        guard choice.index < list.count else { return }
-        windows.raise(list[choice.index], pid: choice.pid)
+        if choice.toggles { _ = windows.toggleWindow(choice.reference) }
+        else { _ = windows.raiseWindow(choice.reference) }
+        windowInfo.scheduleRefresh(pid: choice.reference.pid)
     }
 
     /// Rename, and — only once there is one to undo — the way back to the real name.
@@ -1237,7 +1281,7 @@ extension AppDelegate: BarContentViewDelegate {
     ) -> NSMenuItem {
         let menuItem = NSMenuItem(title: title, action: selector, keyEquivalent: "")
         menuItem.target = self
-        menuItem.representedObject = item.id
+        menuItem.representedObject = item.groupedWindows.isEmpty ? item.id as Any : GroupMenuChoice(item)
         if let state { menuItem.state = state ? .on : .off }
         return menuItem
     }
@@ -1276,7 +1320,8 @@ extension AppDelegate: BarContentViewDelegate {
 
     @objc private func addSeparator(_ sender: NSMenuItem) {
         guard let item = item(from: sender) else { return }
-        model.addSeparator(atVisualIndex: model.items.firstIndex { $0.id == item.id })
+        let id = item.groupedWindows.first?.id ?? item.id
+        model.addSeparator(atVisualIndex: model.items.firstIndex { $0.id == id })
     }
 
     @objc private func addSeparatorAtIndex(_ sender: NSMenuItem) {
@@ -1285,7 +1330,15 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     private func item(from sender: Any?) -> DockItem? {
-        guard let id = (sender as? NSMenuItem)?.representedObject as? String else { return nil }
+        let represented = (sender as? NSMenuItem)?.representedObject
+        if let choice = represented as? GroupMenuChoice {
+            guard case .app(let ref) = choice.item.kind,
+                  model.items.contains(where: { candidate in
+                      candidate.pid == choice.item.pid && candidate.iconOverrideKey == ref.bundleID
+                  }) else { return nil }
+            return choice.item
+        }
+        guard let id = represented as? String else { return nil }
         return (model.items + model.overflowItems).first { $0.id == id }
     }
 
@@ -1297,6 +1350,7 @@ extension AppDelegate: BarContentViewDelegate {
     @objc private func toggleMediumApps(_ sender: NSMenuItem) {
         guard let item = item(from: sender) else { return }
         model.toggleMediumApps(item)
+        coordinator.rebuildIcons()
     }
 
     private func appName(for item: DockItem) -> String {
@@ -1362,6 +1416,7 @@ extension AppDelegate: BarContentViewDelegate {
         let sheet = UninstallSheetController(
             appURL: ref.url,
             appName: item.displayName,
+            installedApplications: catalog.entries,
             onComplete: { [weak self] result in
                 guard let self else { return }
                 if result.removedApplication {
@@ -1771,7 +1826,7 @@ extension AppDelegate: StatusItemControllerDelegate {
     }
 
     func statusItemDidShowPreferences() {
-        preferencesWindow.show(store: store, actions: self, updates: updates)
+        preferencesWindow.show(store: store, actions: self, updates: updates, launcher: launcher)
     }
 
     func statusItemDidRequestQuit() {

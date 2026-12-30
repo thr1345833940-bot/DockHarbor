@@ -9,6 +9,7 @@ final class IconService {
     static let shared = IconService()
 
     private let cache = NSCache<NSString, NSImage>()
+    private(set) var revision: UInt64 = 0
     private var stampCache: [String: (stamp: Int, checkedAt: TimeInterval)] = [:]
     private static let stampTTL: TimeInterval = 30
 
@@ -18,8 +19,8 @@ final class IconService {
 
     init() { cache.countLimit = 512 }
 
-    func setOverrides(_ overrides: [String: URL]) {
-        guard overrides != self.overrides else { return }
+    func setOverrides(_ overrides: [String: URL], forceRefresh: Bool = false) {
+        guard forceRefresh || overrides != self.overrides else { return }
         self.overrides = overrides
         // The cache is keyed by the *source* file, so a key that has just gained or lost an override
         // would otherwise keep serving whichever icon it was built with.
@@ -168,11 +169,13 @@ final class IconService {
     }
 
     func clear() {
+        revision &+= 1
         cache.removeAllObjects()
         stampCache.removeAll()
     }
 
     func invalidateStamp(for url: URL) {
+        revision &+= 1
         stampCache.removeValue(forKey: url.path)
     }
 
@@ -192,6 +195,7 @@ final class IconService {
         }
         guard !missing.isEmpty else { return }
 
+        let generation = revision
         Task.detached(priority: .utility) {
             var rendered: [(String, CGImage)] = []
             rendered.reserveCapacity(missing.count)
@@ -204,6 +208,7 @@ final class IconService {
             let size = NSSize(width: pointSize, height: pointSize)
             await MainActor.run {
                 let service = IconService.shared
+                guard service.revision == generation else { return }
                 for (cacheKey, cgImage) in rendered {
                     let key = cacheKey as NSString
                     guard service.cache.object(forKey: key) == nil else { continue }
@@ -267,7 +272,7 @@ final class IconService {
             return entry.stamp
         }
         var info = stat()
-        let stamp = stat(path, &info) == 0 ? Int(info.st_mtimespec.tv_sec) : 0
+        let stamp = stat(path, &info) == 0 ? Int(info.st_mtimespec.tv_sec) &* 1_000_000_000 &+ Int(info.st_mtimespec.tv_nsec) : 0
         if cached { stampCache[path] = (stamp, now) }
         return stamp
     }

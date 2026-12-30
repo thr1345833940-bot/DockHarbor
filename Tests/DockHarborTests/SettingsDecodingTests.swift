@@ -171,13 +171,14 @@ private func decodeSettings(_ json: String) -> Settings? {
 // MARK: - Full screen
 
 @Test func fullScreenBehaviourDecodesAndDefaults() throws {
-    #expect(try #require(decodeSettings("{}")).fullScreenBehavior == .show)
+    #expect(try #require(decodeSettings("{}")).fullScreenBehavior == .revealOnHover)
     #expect(try #require(decodeSettings(#"{"fullScreenBehavior": "hide"}"#)).fullScreenBehavior == .hide)
     #expect(try #require(decodeSettings(#"{"fullScreenBehavior": "revealOnHover"}"#))
         .fullScreenBehavior == .revealOnHover)
+    #expect(try #require(decodeSettings(#"{"fullScreenBehavior": "show"}"#)).fullScreenBehavior == .show)
     // Unknown value must not take the rest of the file down with it.
     let broken = try #require(decodeSettings(#"{"fullScreenBehavior": "shrink", "showTrash": false}"#))
-    #expect(broken.fullScreenBehavior == .show)
+    #expect(broken.fullScreenBehavior == .revealOnHover)
     #expect(broken.showTrash == false)
 }
 

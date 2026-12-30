@@ -189,6 +189,7 @@ final class ItemView: NSView {
         if showsLabel { drawLabel() }
         drawIndicator()
         drawBadge()
+        drawWindowGroupCount()
         if let activity { drawActivity(activity) }
         if let slotNumber { drawSlotNumber(slotNumber) }
     }
@@ -415,6 +416,35 @@ final class ItemView: NSView {
                 x: rect.midX - textSize.width / 2,
                 y: rect.midY - textSize.height / 2),
             withAttributes: attributes)
+    }
+
+    private func drawWindowGroupCount() {
+        let number: Int
+        if item.groupedWindows.count > 1 {
+            number = item.groupedWindows.count
+        } else if let ordinal = item.windowReference?.displayOrdinal {
+            let labelWidth = bounds.maxX - metrics.horizontalPadding - iconRect.maxX - metrics.labelGap
+            let fullWidth = (item.displayName as NSString).size(withAttributes: [.font: metrics.labelFont]).width
+            guard !showsLabel || fullWidth > labelWidth else { return }
+            number = ordinal
+        } else {
+            return
+        }
+        let text = String(number) as NSString
+        let height = max(11, (metrics.iconSize * 0.44).rounded())
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: height * 0.68, weight: .semibold),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let size = text.size(withAttributes: attrs)
+        let width = max(height, ceil(size.width) + 5)
+        let limit = backgroundRect
+        let rect = NSRect(x: min(max(iconRect.minX, limit.minX), max(limit.minX, limit.maxX - width)),
+                          y: min(max(iconRect.maxY - height * 0.65, limit.minY), max(limit.minY, limit.maxY - height)),
+                          width: width, height: height)
+        NSColor.windowBackgroundColor.withAlphaComponent(0.95).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
+        text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attrs)
     }
 
     /// One short pill per window, up to a limit, in the outer margin.

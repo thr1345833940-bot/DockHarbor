@@ -19,15 +19,22 @@ final class FullScreenMonitor {
     private let queryQueue = DispatchQueue(label: "com.dockharbor.fullscreen-monitor", qos: .userInitiated)
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     private var pendingResamples: [DispatchWorkItem] = []
+    private var pendingActivation: DispatchWorkItem?
     private var requestGeneration: UInt64 = 0
+    private struct Query: Sendable {
+        let generation: UInt64
+        let pid: pid_t
+        let displayBounds: [(CGDirectDisplayID, CGRect)]
+    }
+    private var queries = LatestFullScreenQuery<Query>()
     /// Displays the window sweep found a full-screen window on. The frontmost check below is
     /// immediate but sees only one app; the sweep sees every app, including one sitting full-screen
     /// on a display the user is not currently looking at.
-    private var sweepDisplays: Set<CGDirectDisplayID> = []
+    private var sweepDisplays: [pid_t: Set<CGDirectDisplayID>] = [:]
 
-    /// The space transition animates for about a second, and AX reports the old geometry until it
-    /// settles, so one sample on the notification is not enough.
-    private static let spaceChangeDelays: [TimeInterval] = [0.4, 1.1]
+    /// The space transition animates for about a second, and Electron/browsers can take slightly
+    /// longer before AX reports the settled full-screen state, so resample across the transition.
+    private static let spaceChangeDelays: [TimeInterval] = [0.35, 0.9, 1.6]
     /// Coalesce rapid app switches without burning two extra AX polls after every normal activation.
     private static let activationDebounce: TimeInterval = 0.04
 
@@ -56,10 +63,14 @@ final class FullScreenMonitor {
     }
 
     func scheduleRefresh(forSpaceChange: Bool = true) {
-        for work in pendingResamples { work.cancel() }
-        pendingResamples.removeAll(keepingCapacity: true)
+        requestGeneration &+= 1
+        queries.clearPending()
+        pendingActivation?.cancel()
+        pendingActivation = nil
 
         if forSpaceChange {
+            for work in pendingResamples { work.cancel() }
+            pendingResamples.removeAll(keepingCapacity: true)
             refresh()
             for delay in FullScreenMonitor.spaceChangeDelays {
                 let work = DispatchWorkItem { [weak self] in
@@ -72,42 +83,42 @@ final class FullScreenMonitor {
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated { self?.refresh() }
             }
-            pendingResamples.append(work)
+            pendingActivation = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.activationDebounce, execute: work)
         }
     }
 
-    /// Only the frontmost app is examined. An app sitting full-screen on a second display while the
-    /// user works elsewhere is not detected — acceptable, since the bar on that display is not in
-    /// anyone's way at that moment.
-    func setSweepDisplays(_ displays: Set<CGDirectDisplayID>) {
+    func setSweepDisplays(_ displays: [pid_t: Set<CGDirectDisplayID>]) {
         guard sweepDisplays != displays else { return }
         sweepDisplays = displays
         refresh()
     }
 
     func refresh() {
-        let generation = requestGeneration &+ 1
-        requestGeneration = generation
+        requestGeneration &+= 1
         guard let frontmost = NSWorkspace.shared.frontmostApplication, windows.isTrusted else {
-            applyDetected(sweepDisplays)
+            queries.clearPending()
+            applyDetected(windows.isTrusted ? FullScreenObservation.combined(sweepDisplays) : [])
             return
         }
-        let pid = frontmost.processIdentifier
         let displayBounds: [(CGDirectDisplayID, CGRect)] = NSScreen.screens.compactMap { screen in
             guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
             return (id, CGDisplayBounds(id))
         }
+        let request = Query(generation: requestGeneration, pid: frontmost.processIdentifier, displayBounds: displayBounds)
+        if let next = queries.submit(request) { run(next) }
+    }
+
+    private func run(_ request: Query) {
         queryQueue.async { [weak self] in
-            let verdict = WindowService.focusedWindowFullScreenOffMain(
-                pid: pid, displayBounds: displayBounds)
+            let observation = WindowService.queryFullScreenDisplays(
+                pid: request.pid, displayBounds: request.displayBounds)
             Task { @MainActor [weak self] in
-                guard let self, self.requestGeneration == generation else { return }
-                var detected = self.sweepDisplays
-                if let verdict, verdict.isFullScreen {
-                    detected.insert(verdict.display)
+                guard let self else { return }
+                if self.requestGeneration == request.generation {
+                    self.applyDetected(observation.merging(pid: request.pid, with: self.sweepDisplays))
                 }
-                self.applyDetected(detected)
+                if let next = self.queries.complete() { self.run(next) }
             }
         }
     }
@@ -121,5 +132,46 @@ final class FullScreenMonitor {
     func isFullScreen(_ display: CGDirectDisplayID?) -> Bool {
         guard let display else { return false }
         return fullScreenDisplays.contains(display)
+    }
+}
+
+
+struct FullScreenObservation: Sendable {
+    var displays: Set<CGDirectDisplayID> = []
+    var complete = false
+
+    static func combined(_ byPID: [pid_t: Set<CGDirectDisplayID>]) -> Set<CGDirectDisplayID> {
+        byPID.values.reduce(into: []) { $0.formUnion($1) }
+    }
+
+    func merging(pid: pid_t, with sweep: [pid_t: Set<CGDirectDisplayID>]) -> Set<CGDirectDisplayID> {
+        var updated = sweep
+        if complete { updated[pid] = displays }
+        else { updated[pid, default: []].formUnion(displays) }
+        return Self.combined(updated)
+    }
+}
+
+/// At most one AX task runs at a time. Only the latest waiting request survives.
+struct LatestFullScreenQuery<Request> {
+    private var running = false
+    private var pending: Request?
+
+    mutating func submit(_ request: Request) -> Request? {
+        if running {
+            pending = request
+            return nil
+        }
+        running = true
+        return request
+    }
+
+    mutating func clearPending() { pending = nil }
+
+    mutating func complete() -> Request? {
+        let next = pending
+        pending = nil
+        running = next != nil
+        return next
     }
 }

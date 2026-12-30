@@ -156,7 +156,9 @@
 "Add Separator" = "Add Separator";
 
 /* PreferencesView.swift:104 */
-"Align icons" = "Align icons";
+
+/* Desktop filter bar — show all desktop items */
+"All" = "All";
 
 /* Apps Menu contents
    Settings.swift:41 */
@@ -240,7 +242,6 @@
 
 /* Settings tab: how the bar acts
    PreferencesTabController.swift:21 */
-"Behaviour" = "Behaviour";
 
 /* Bar scale: half again as thick as Small, 48pt
    Settings.swift:136 */
@@ -319,6 +320,9 @@
 
 /* PreferencesView.swift:327 */
 "Custom Icons Folder…" = "Custom Icons Folder…";
+
+/* Footer under Advanced Configuration explaining badge and progress source files */
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder.";
 
 /* Apps Menu shortcut: a combination the user records
    Settings.swift:93 */
@@ -521,7 +525,7 @@
 
 /* Footer under the export, import and restore defaults buttons
    PreferencesView.swift:966 */
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what.";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what.";
 
 /* PreferencesView.swift:289 */
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "External disks, disk images and servers, beside the Trash, with Eject in their menu.";
@@ -591,7 +595,6 @@
 
 /* Settings tab: permissions, login item, updates
    PreferencesTabController.swift:23 */
-"General" = "General";
 
 /* PreferencesView.swift:85 */
 "Give each window its own button" = "Give each window its own button";
@@ -674,7 +677,6 @@
 "Icon spacing" = "Icon spacing";
 
 /* PreferencesView.swift:329 */
-"Icons" = "Icons";
 
 /* How each cell is drawn
    Settings.swift:159 */
@@ -1176,7 +1178,6 @@
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari.";
 
 /* PreferencesView.swift:70 */
-"Scale" = "Scale";
 
 /* PreferencesView.swift:592 */
 "Scroll on an app to step through its windows" = "Scroll on an app to step through its windows";
@@ -1668,6 +1669,9 @@
 "Export Desktop Layout" = "Export Desktop Layout";
 
 "Folder Size" = "Folder Size";
+"Small · 1×1" = "Small · 1×1";
+"Medium · 2×1" = "Medium · 2×1";
+"Large · 2×2" = "Large · 2×2";
 
 "Import Desktop Layout" = "Import Desktop Layout";
 
@@ -1741,3 +1745,55 @@
 "Items will be moved to the Trash so you can restore them later." = "Items will be moved to the Trash so you can restore them later.";
 "Select All" = "Select All";
 "Deselect All" = "Deselect All";
+
+"Review before removing" = "Review before removing";
+
+"Appearance & Layout" = "Appearance & Layout";
+
+"Bar Contents" = "Bar Contents";
+
+"Windows & Interaction" = "Windows & Interaction";
+
+"Displays & Full Screen" = "Displays & Full Screen";
+
+"Launcher" = "Launcher";
+
+"General & System" = "General & System";
+
+"Bar Height" = "Bar Height";
+
+"Bar Width" = "Bar Width";
+
+"Button Style" = "Button Style";
+
+"Alignment" = "Alignment";
+
+"More Information" = "More Information";
+
+"Windows" = "Windows";
+
+"Display Override" = "Display Override";
+
+"Overridden" = "Overridden";
+
+"Advanced Configuration" = "Advanced Configuration";
+
+"Application Scan Folders" = "Application Scan Folders";
+
+"Configuration Folder" = "Configuration Folder";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights.";
+
+"Control Finder" = "Control Finder";
+
+"Needed only to empty the Trash." = "Needed only to empty the Trash.";
+
+"Accessibility" = "Accessibility";
+
+"Screen Recording" = "Screen Recording";
+
+"Needed only to preview a window on hover." = "Needed only to preview a window on hover.";
+
+"Full Disk Access" = "Full Disk Access";
+
+"Needed only for full recent-document lists and an exact Trash count." = "Needed only for full recent-document lists and an exact Trash count.";

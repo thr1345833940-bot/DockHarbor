@@ -60,8 +60,7 @@ struct CycleKey: Equatable {
 
 /// A window as the bar models it — no `AXUIElement`, so it can be compared, stored and diffed.
 ///
-/// Identified by title rather than by any window id: the only stable identifier macOS exposes is
-/// behind a private symbol, and a title is good enough to re-find the window at click time.
+/// A session token maps back to a validated AX element; a window server number enhances matching.
 struct WindowRef: Equatable {
     var pid: pid_t
     var title: String
@@ -78,11 +77,22 @@ struct WindowRef: Equatable {
     var isFocused: Bool = false
     /// Distinguishes two windows of one app that happen to share a title.
     var duplicateIndex: Int = 0
+    var stableID: UInt64?
+    var windowNumber: CGWindowID?
+    var displayOrdinal: Int?
+    var frame: CGRect?
+    var displayTitle: String {
+        guard let displayOrdinal else { return title }
+        return "\(title) (\(displayOrdinal))"
+    }
     /// Which display the window is on, or `nil` when nobody asked — which is every mode but
     /// `ScreenMode.perDisplay`. A window with no display is shown on every bar rather than none.
     var display: CGDirectDisplayID?
 
-    var id: String { "window:\(pid):\(title)#\(duplicateIndex)" }
+    var id: String {
+        if let stableID { return "window:\(pid):session:\(stableID)" }
+        return "window:\(pid):\(title)#\(duplicateIndex)"
+    }
 }
 
 /// Wraps `[AXUIElement]` across actor hops strictly for handing scanned windows back to
@@ -113,9 +123,44 @@ final class WindowService {
         let lock = NSLock()
         var fullScreenCache: [pid_t: [AXUIElement]] = [:]
         var didTimeOut: [pid_t: Bool] = [:]
+        var identities = WindowIdentityTable<AXUIElement>()
     }
 
     private let sharedState = SharedAXState()
+    private var ownIdentities = WindowIdentityTable<NSWindow>()
+    private var activationRequests = RequestTokens()
+
+    func invalidateActivationRequest() {
+        activationRequests.invalidateAll()
+    }
+
+    // A private symbol is optional. The session table also works with public AX element equality.
+    private typealias WindowNumberFunction = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> Int32
+    nonisolated private static let windowNumberFunction: WindowNumberFunction? = {
+        guard let handle = dlopen(nil, RTLD_LAZY),
+              let symbol = dlsym(handle, "_AXUIElementGetWindow") else { return nil }
+        return unsafeBitCast(symbol, to: WindowNumberFunction.self)
+    }()
+
+    nonisolated private static func windowNumber(_ element: AXUIElement) -> CGWindowID? {
+        var number: CGWindowID = 0
+        guard let function = windowNumberFunction, function(element, &number) == 0, number != 0 else { return nil }
+        return number
+    }
+
+    func forgetWindowProcess(_ pid: pid_t) {
+        sharedState.lock.withLock {
+            sharedState.identities.forget(pid: pid)
+            sharedState.fullScreenCache.removeValue(forKey: pid)
+            sharedState.didTimeOut.removeValue(forKey: pid)
+        }
+    }
+
+    func forgetWindow(pid: pid_t, element: AXUIElement) {
+        sharedState.lock.withLock {
+            sharedState.identities.remove(pid: pid, element: element, equal: CFEqual)
+        }
+    }
 
     /// Raises the system prompt. There is no way to grant this programmatically, and no way to
     /// re-prompt once the user has answered — after that they must use System Settings.
@@ -167,6 +212,9 @@ final class WindowService {
     /// AX calls are synchronous IPC into another process. A hung app would otherwise block the bar
     /// for the default six seconds; a quarter of a second is far longer than a healthy app needs.
     nonisolated static let messagingTimeout: Float = 0.12
+    /// Off-main-thread timeout for full-screen detection; Electron and browsers can exceed 120ms
+    /// while animating a Space transition.
+    nonisolated static let fullScreenQueryTimeout: Float = 0.4
     /// Long enough for the activation to land before the menu item is pressed.
     private static let menuPressDelay: TimeInterval = 0.2
 
@@ -389,36 +437,78 @@ final class WindowService {
             guard let id = ScreenMetrics.displayID(of: screen) else { return nil }
             return (id, CGDisplayBounds(id))
         }
-        return Self.focusedWindowFullScreenOffMain(pid: pid, displayBounds: bounds)
+        let result = Self.queryFullScreenDisplays(pid: pid, displayBounds: bounds)
+        if let display = result.displays.sorted().first { return (display, true) }
+        guard result.complete, let display = bounds.first?.0 else { return nil }
+        return (display, false)
     }
 
-    /// Thread-safe off-main-actor variant used by `FullScreenMonitor` so slow frontmost apps never
-    /// stall the UI thread during activation or space switches.
-    nonisolated static func focusedWindowFullScreenOffMain(
+    /// Positive observations can be used even if an app runs out of the total AX budget.
+    /// Only a complete scan may replace earlier observations for that process.
+    nonisolated static func queryFullScreenDisplays(
         pid: pid_t, displayBounds: [(CGDirectDisplayID, CGRect)]
-    ) -> (display: CGDirectDisplayID, isFullScreen: Bool)? {
-        guard AXIsProcessTrusted() else { return nil }
+    ) -> FullScreenObservation {
+        guard AXIsProcessTrusted() else { return FullScreenObservation() }
+        let deadline = ProcessInfo.processInfo.systemUptime + Double(fullScreenQueryTimeout)
+        func remaining() -> Float? {
+            let seconds = deadline - ProcessInfo.processInfo.systemUptime
+            return seconds > 0.001 ? Float(seconds) : nil
+        }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
-
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-            let focused
-        else { return nil }
-        let window = focused as! AXUIElement
-
+        guard let timeout = remaining() else { return FullScreenObservation() }
+        AXUIElementSetMessagingTimeout(application, timeout)
         var listed: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            application, kAXWindowsAttribute as CFString, &listed) == .success,
-            let onThisSpace = listed as? [AXUIElement],
-            onThisSpace.contains(where: { CFEqual($0, window) })
-        else { return nil }
+        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &listed) == .success,
+              let windows = listed as? [AXUIElement] else { return FullScreenObservation() }
 
-        let isFullScreen = axBool(of: window, "AXFullScreen") ?? false
-        guard let origin = axPoint(of: window, kAXPositionAttribute) else { return nil }
-        guard let display = displayBounds.first(where: { $0.1.contains(origin) })?.0 else { return nil }
-        return (display, isFullScreen)
+        var result = FullScreenObservation(complete: true)
+        var sawStandardWindow = false
+        // AXWindows is the current Space list. Checking it once also handles transient focus
+        // on popovers or IME windows, without treating a non-full-screen popover as a negative.
+        for window in windows {
+            guard let timeout = remaining() else {
+                result.complete = false
+                break
+            }
+            AXUIElementSetMessagingTimeout(window, timeout)
+            var value: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+            if status == .attributeUnsupported || status == .noValue { continue }
+            guard status == .success, let flag = value as? NSNumber else {
+                result.complete = false
+                continue
+            }
+            guard flag.boolValue else {
+                if !sawStandardWindow, let timeout = remaining() {
+                    AXUIElementSetMessagingTimeout(window, timeout)
+                    var subrole: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole) == .success,
+                       subrole as? String == kAXStandardWindowSubrole as String {
+                        sawStandardWindow = true
+                    }
+                }
+                continue
+            }
+            guard let timeout = remaining(),
+                  let origin = axPoint(of: window, kAXPositionAttribute, timeout: timeout) else {
+                result.complete = false
+                continue
+            }
+            if let display = displayBounds.first(where: { $0.1.contains(origin) })?.0 {
+                result.displays.insert(display)
+            } else if let timeout = remaining(),
+                      let size = axSize(of: window, kAXSizeAttribute, timeout: timeout),
+                      let owner = WindowClearance.owningDisplay(
+                        for: CGRect(origin: origin, size: size), screens: displayBounds.map(\.1)) {
+                result.displays.insert(displayBounds[owner].0)
+            } else {
+                result.complete = false
+            }
+        }
+        // During Space transitions AXWindows can contain only auxiliary windows or be empty.
+        // Such a sample can add observations but cannot refute the sweep's full-screen state.
+        result.complete = result.complete && (sawStandardWindow || !result.displays.isEmpty)
+        return result
     }
 
     /// Thread-safe off-main-actor per-process scan used by `WindowInfoService` so periodic 5s sweeps
@@ -488,25 +578,8 @@ final class WindowService {
             rememberOffMain(windows, for: pid)
         }
 
-        let focusedTitle: String? = includeFocus ? Self.axFocusedWindowTitle(application: application) : nil
-        var seen: [String: Int] = [:]
-        let refs: [WindowRef] = windows
-            .filter(\.isListable)
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-            .map { window in
-                let title = window.title.isEmpty ? fallbackTitle : window.title
-                let count = seen[title, default: 0]
-                seen[title] = count + 1
-                return WindowRef(
-                    pid: pid,
-                    title: title,
-                    isMinimized: window.isMinimized,
-                    isFullScreen: window.isFullScreen,
-                    isOffSpace: window.isOffSpace,
-                    isFocused: !window.title.isEmpty && window.title == focusedTitle && count == 0,
-                    duplicateIndex: count,
-                    display: window.display)
-            }
+        let focused = includeFocus ? Self.axElement(application, kAXFocusedWindowAttribute) : nil
+        let refs = makeRefs(pid: pid, windows: windows, fallbackTitle: fallbackTitle, focused: focused)
 
         let hasDialog = tracksDialogs && windows.contains(where: \.isDialog)
         var fsDisplays: Set<CGDirectDisplayID> = []
@@ -596,13 +669,68 @@ final class WindowService {
             display: disp)
     }
 
-    nonisolated private static func axFocusedWindowTitle(application: AXUIElement) -> String? {
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-            let focused
-        else { return nil }
-        return axString(of: focused as! AXUIElement, kAXTitleAttribute)
+    nonisolated private func makeRefs(
+        pid: pid_t, windows: [AppWindow], fallbackTitle: String, focused: AXUIElement?
+    ) -> [WindowRef] {
+        typealias Candidate = WindowIdentityTable<AXUIElement>.Candidate
+        let list = windows.filter(\.isListable)
+        let candidates = list.map { window in
+            Candidate(element: window.element,
+                number: window.isMenuProxy ? nil : Self.windowNumber(window.element),
+                title: window.title.isEmpty ? fallbackTitle : window.title,
+                isMenuProxy: window.isMenuProxy)
+        }
+        let prior = sharedState.lock.withLock { sharedState.identities.snapshot(pid: pid) }
+        let rebindable = Set(prior.filter { record in
+            guard let number = record.candidate.number,
+                  candidates.contains(where: { $0.number == number && !CFEqual($0.element, record.candidate.element) })
+            else { return false }
+            return Self.axString(of: record.candidate.element, kAXRoleAttribute) == (kAXWindowRole as String)
+                && Self.windowNumber(record.candidate.element) == number
+        }.map(\.id))
+        let liveMissing = Set(prior.filter { record in
+            guard !record.candidate.isMenuProxy,
+                  !candidates.contains(where: {
+                      WindowIdentityTable<AXUIElement>.matches(record.candidate, $0, equal: CFEqual)
+                  }) else { return false }
+            // AXWindows can omit a live window on another Space. Keep its identity dormant only
+            // if the old AX element still answers as a window; a closed element cannot be used.
+            return Self.axString(of: record.candidate.element, kAXRoleAttribute) == (kAXWindowRole as String)
+        }.map(\.id))
+        let records = sharedState.lock.withLock {
+            sharedState.identities.update(pid: pid, candidates: candidates, equal: CFEqual,
+                                         canRebind: { rebindable.contains($0.id) },
+                                         retainMissing: { liveMissing.contains($0.id) })
+        }
+        let focusedNumber = focused.flatMap(Self.windowNumber)
+        return records.compactMap { record in
+            let matching = candidates.indices.filter {
+                WindowIdentityTable<AXUIElement>.matches(record.candidate, candidates[$0], equal: CFEqual)
+            }
+            guard matching.count == 1, let index = matching.first else { return nil }
+            let window = list[index]
+            let number = record.candidate.number
+            // When the server number is unavailable, geometry is only a preview hint. It never
+            // decides which window is clicked or closed.
+            var frame: CGRect?
+            if number == nil, !window.isMenuProxy,
+               let origin = Self.axPoint(of: window.element, kAXPositionAttribute) {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(window.element, kAXSizeAttribute as CFString, &value) == .success,
+                   let value, CFGetTypeID(value) == AXValueGetTypeID() {
+                    var size = CGSize.zero
+                    if AXValueGetValue(value as! AXValue, .cgSize, &size) { frame = CGRect(origin: origin, size: size) }
+                }
+            }
+            let ambiguousProxy = window.isMenuProxy && candidates.filter { $0.title == record.candidate.title }.count > 1
+            return WindowRef(pid: pid, title: record.candidate.title, isMinimized: window.isMinimized,
+                isFullScreen: window.isFullScreen, isOffSpace: window.isOffSpace,
+                isReachable: !ambiguousProxy, isFocused: focused.map { CFEqual($0, window.element) } == true
+                    || (focusedNumber != nil && focusedNumber == number),
+                stableID: record.id, windowNumber: number,
+                displayOrdinal: record.needsNumber ? record.ordinal : nil, frame: frame,
+                display: window.display)
+        }
     }
 
     nonisolated private static func axMenuListedWindows(
@@ -660,8 +788,10 @@ final class WindowService {
         return value as? String
     }
 
-    nonisolated private static func axBool(of element: AXUIElement, _ attribute: String) -> Bool? {
-        AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
+    nonisolated private static func axBool(
+        of element: AXUIElement, _ attribute: String, timeout: Float = WindowService.messagingTimeout
+    ) -> Bool? {
+        AXUIElementSetMessagingTimeout(element, timeout)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
               let value
@@ -670,8 +800,10 @@ final class WindowService {
         return (value as? NSNumber)?.boolValue
     }
 
-    nonisolated private static func axPoint(of element: AXUIElement, _ attribute: String) -> CGPoint? {
-        AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
+    nonisolated private static func axPoint(
+        of element: AXUIElement, _ attribute: String, timeout: Float = WindowService.messagingTimeout
+    ) -> CGPoint? {
+        AXUIElementSetMessagingTimeout(element, timeout)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
               let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID()
@@ -679,6 +811,19 @@ final class WindowService {
         var point = CGPoint.zero
         guard AXValueGetValue(axValue as! AXValue, .cgPoint, &point) else { return nil }
         return point
+    }
+
+    nonisolated private static func axSize(
+        of element: AXUIElement, _ attribute: String, timeout: Float = WindowService.messagingTimeout
+    ) -> CGSize? {
+        AXUIElementSetMessagingTimeout(element, timeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let axValue = value, CFGetTypeID(axValue) == AXValueGetTypeID()
+        else { return nil }
+        var size = CGSize.zero
+        guard AXValueGetValue(axValue as! AXValue, .cgSize, &size) else { return nil }
+        return size
     }
 
     private func point(of element: AXUIElement, _ attribute: String) -> CGPoint? {
@@ -707,28 +852,23 @@ final class WindowService {
     /// the way ⌘` does, rather than hiding an app the user is plainly still working in. Scrolling on
     /// the cell steps both ways.
     func cycleWindow(pid: pid_t, by offset: Int = 1) -> Bool {
+        invalidateActivationRequest()
         if pid == WindowService.ownPID { return cycleOwn(by: offset) }
-        let list = listableWindows(for: pid)
-        guard list.count > 1 else { return false }
-
-        let ordered = WindowService.cycleOrder(list.map {
-            CycleKey(title: $0.title, origin: point(of: $0.element, kAXPositionAttribute) ?? .zero)
-        }).map { list[$0] }
-
+        let records = sharedState.lock.withLock { sharedState.identities.snapshot(pid: pid) }
+            .sorted { $0.ordinal < $1.ordinal }
+        guard records.count > 1 else { return false }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
-        var focused: CFTypeRef?
-        AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused)
-
-        var index = 0
-        if let focused {
-            let current = focused as! AXUIElement
-            if let found = ordered.firstIndex(where: { CFEqual($0.element, current) }) {
-                index = WindowService.stepped(from: found, by: offset, count: ordered.count)
-            }
+        let focused = element(application, kAXFocusedWindowAttribute)
+        let focusedNumber = focused.flatMap(Self.windowNumber)
+        let current = records.firstIndex { record in
+            focused.map { CFEqual($0, record.candidate.element) } == true
+                || (focusedNumber != nil && record.candidate.number == focusedNumber)
         }
-        raise(ordered[index], pid: pid)
-        return true
+        let index = current.map { Self.stepped(from: $0, by: offset, count: records.count) } ?? 0
+        let record = records[index]
+        let reference = WindowRef(pid: pid, title: record.candidate.title, isMinimized: false,
+            isOffSpace: true, stableID: record.id, windowNumber: record.candidate.number)
+        return raiseWindow(reference)
     }
 
     /// The order to step through an app's windows in: the title order the bar already lays its
@@ -785,63 +925,32 @@ final class WindowService {
     ///   any other app no window draws as active, and the lookup is a wasted round trip into a
     ///   process that may be slow to answer.
     func windowRefs(for pid: pid_t, from windows: [AppWindow], includeFocus: Bool) -> [WindowRef] {
-        let focusedTitle = includeFocus ? focusedWindowTitle(pid: pid) : nil
-        // A full-screen window often has no title of its own; falling back to the app's name keeps
-        // it identifiable rather than dropping it, which is what used to happen.
+        let application = AXUIElementCreateApplication(pid)
+        let focused = includeFocus ? element(application, kAXFocusedWindowAttribute) : nil
         let fallback = NSRunningApplication(processIdentifier: pid)?.localizedName
             ?? String(localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
-        var seen: [String: Int] = [:]
-        return windows
-            .filter(\.isListable)
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-            .map { window in
-                let title = window.title.isEmpty ? fallback : window.title
-                let count = seen[title, default: 0]
-                seen[title] = count + 1
-                return WindowRef(
-                    pid: pid,
-                    title: title,
-                    isMinimized: window.isMinimized,
-                    isFullScreen: window.isFullScreen,
-                    isOffSpace: window.isOffSpace,
-                    // Matched by title: with duplicate titles only the first is marked, which is
-                    // the best that can be done without a stable window identifier.
-                    isFocused: !window.title.isEmpty && window.title == focusedTitle && count == 0,
-                    duplicateIndex: count,
-                    display: window.display)
-            }
+        return makeRefs(pid: pid, windows: windows, fallbackTitle: fallback, focused: focused)
     }
 
-    private func focusedWindowTitle(pid: pid_t) -> String? {
-        guard isTrusted else { return nil }
-        let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-            let focused
-        else { return nil }
-        return string(of: focused as! AXUIElement, kAXTitleAttribute)
-    }
-
-    /// Re-resolves the window by title at the moment of the click, because the element captured
-    /// when the bar was built may since have gone.
+    /// Re-resolves the session window identity at the moment of the click.
     @discardableResult
     func raiseWindow(_ reference: WindowRef) -> Bool {
+        invalidateActivationRequest()
         if reference.pid == WindowService.ownPID { return raiseOwn(reference) }
         guard let window = resolve(reference) else { return false }
-        raise(window, pid: reference.pid)
-        return true
+        return raise(window, pid: reference.pid)
     }
 
     /// Read the live focus before acting; the cached focus can lag behind rapid clicks.
     @discardableResult
     func toggleWindow(_ reference: WindowRef) -> Bool {
+        invalidateActivationRequest()
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == reference.pid
         if reference.pid == WindowService.ownPID {
             guard let window = resolveOwn(reference) else { return false }
-            if frontmost && window.isKeyWindow && !window.isMiniaturized
-                && !window.styleMask.contains(.fullScreen) {
+            if WindowInteractionPolicy.shouldMinimize(frontmost: frontmost, focused: window.isKeyWindow,
+                minimized: window.isMiniaturized, fullScreen: window.styleMask.contains(.fullScreen),
+                offSpace: false, menuProxy: false) {
                 window.miniaturize(nil)
             } else {
                 if window.isMiniaturized { window.deminiaturize(nil) }
@@ -854,19 +963,25 @@ final class WindowService {
             && !window.isOffSpace && !window.isMenuProxy {
             let app = AXUIElementCreateApplication(reference.pid)
             AXUIElementSetMessagingTimeout(app, WindowService.messagingTimeout)
-            if let focused = element(app, kAXFocusedWindowAttribute),
-               CFEqual(focused, window.element),
-               AXUIElementSetAttributeValue(
-                   window.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
-                return true
+            let focused = element(app, kAXFocusedWindowAttribute)
+            let matchesFocus = focused.map { candidate in
+                if CFEqual(candidate, window.element) { return true }
+                guard let number = Self.windowNumber(candidate) else { return false }
+                return number == Self.windowNumber(window.element)
+            } ?? false
+            if WindowInteractionPolicy.shouldMinimize(frontmost: frontmost, focused: matchesFocus,
+                minimized: window.isMinimized, fullScreen: window.isFullScreen,
+                offSpace: window.isOffSpace, menuProxy: window.isMenuProxy) {
+                return AXUIElementSetAttributeValue(
+                    window.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
             }
         }
-        raise(window, pid: reference.pid)
-        return true
+        return raise(window, pid: reference.pid)
     }
 
     @discardableResult
     func setMinimized(_ reference: WindowRef, _ minimized: Bool) -> Bool {
+        invalidateActivationRequest()
         if reference.pid == WindowService.ownPID {
             guard let window = resolveOwn(reference) else { return false }
             minimized ? window.miniaturize(nil) : window.deminiaturize(nil)
@@ -877,7 +992,9 @@ final class WindowService {
         guard AXUIElementSetAttributeValue(
             window.element, kAXMinimizedAttribute as CFString,
             minimized ? kCFBooleanTrue : kCFBooleanFalse) == .success else { return false }
-        if !minimized { NSRunningApplication(processIdentifier: reference.pid)?.activate() }
+        if !minimized {
+            return raise(describe(window.element, isOffSpace: window.isOffSpace), pid: reference.pid)
+        }
         return true
     }
 
@@ -888,6 +1005,7 @@ final class WindowService {
     /// still gets to put its sheet up, exactly as if the user had clicked the red dot.
     @discardableResult
     func closeWindow(_ reference: WindowRef) -> Bool {
+        invalidateActivationRequest()
         if reference.pid == WindowService.ownPID {
             guard let window = resolveOwn(reference) else { return false }
             // `performClose` rather than `close`: it goes through the close button and the window's
@@ -924,17 +1042,17 @@ final class WindowService {
     /// 0: the bar, the launcher, the tooltip and the edge trigger all sit above it, so this yields
     /// the settings and onboarding windows and nothing else.
     func ownWindowRefs() -> [WindowRef] {
-        var seen: [String: Int] = [:]
-        return sortedOwnWindows().map { window in
-            let title = ownTitle(of: window)
-            let count = seen[title, default: 0]
-            seen[title] = count + 1
-            return WindowRef(
-                pid: WindowService.ownPID,
-                title: title,
-                isMinimized: window.isMiniaturized,
-                isFocused: window.isKeyWindow && count == 0,
-                duplicateIndex: count,
+        let records = ownIdentities.update(pid: Self.ownPID, candidates: sortedOwnWindows().map { window in
+            .init(element: window, number: nil,
+                  title: ownTitle(of: window))
+        }, equal: { $0 === $1 })
+        return records.map { record in
+            let window = record.candidate.element
+            return WindowRef(pid: Self.ownPID, title: record.candidate.title,
+                isMinimized: window.isMiniaturized, isFullScreen: window.styleMask.contains(.fullScreen),
+                isFocused: window.isKeyWindow, stableID: record.id,
+                windowNumber: window.windowNumber > 0 ? CGWindowID(window.windowNumber) : nil,
+                displayOrdinal: record.needsNumber ? record.ordinal : nil,
                 display: window.screen.flatMap(ScreenMetrics.displayID(of:)))
         }
     }
@@ -950,14 +1068,14 @@ final class WindowService {
     private func sortedOwnWindows() -> [NSWindow] {
         NSApplication.shared.windows
             .filter { $0.level == .normal && ($0.isVisible || $0.isMiniaturized) }
-            .sorted { ownTitle(of: $0).localizedStandardCompare(ownTitle(of: $1)) == .orderedAscending }
+            .sorted { $0.windowNumber < $1.windowNumber }
     }
 
     /// The window a reference names, matched the way `resolve` matches an AX one.
     private func resolveOwn(_ reference: WindowRef) -> NSWindow? {
-        let matches = sortedOwnWindows().filter { ownTitle(of: $0) == reference.title }
-        let index = min(reference.duplicateIndex, max(0, matches.count - 1))
-        return matches.indices.contains(index) ? matches[index] : nil
+        guard let id = reference.stableID,
+              let record = ownIdentities.record(pid: Self.ownPID, id: id) else { return nil }
+        return sortedOwnWindows().first { $0 === record.candidate.element }
     }
 
     /// Brings our own front window back, whichever it is.
@@ -1010,94 +1128,153 @@ final class WindowService {
         return true
     }
 
-    private enum FastResolveOutcome {
-        case found(AppWindow)
-        case timedOut
-        case notFound
-    }
-
     private func resolve(_ reference: WindowRef) -> AppWindow? {
-        // Fast path: for windows on the current Space, match directly in `AXWindows` by title
-        // without crawling the app's menu bar (`menuListedWindows`) or off-Space attributes.
-        if !reference.isOffSpace {
-            switch resolveOnActiveSpace(reference) {
-            case .found(let direct):
-                return direct
-            case .timedOut:
-                // The app already timed out on `AXWindows`; do not burn another full timeout cycle
-                // crawling its menu bar and off-Space attributes.
-                return nil
-            case .notFound:
-                break
-            }
-        }
-        let matches = matchingWindows(for: reference)
-        let index = min(reference.duplicateIndex, max(0, matches.count - 1))
-        guard matches.indices.contains(index) else { return nil }
-        return matches[index]
-    }
+        guard isTrusted, reference.isReachable, let id = reference.stableID,
+              let app = NSRunningApplication(processIdentifier: reference.pid), !app.isTerminated,
+              let record = sharedState.lock.withLock({
+                  sharedState.identities.record(pid: reference.pid, id: id)
+              }) else { return nil }
 
-    private func resolveOnActiveSpace(_ reference: WindowRef) -> FastResolveOutcome {
-        guard isTrusted else { return .notFound }
         let application = AXUIElementCreateApplication(reference.pid)
-        AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
-
+        AXUIElementSetMessagingTimeout(application, Self.messagingTimeout)
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
-        if status == .cannotComplete { return .timedOut }
-        guard status == .success, let elements = value as? [AXUIElement] else { return .notFound }
+        guard status == .success, let elements = value as? [AXUIElement] else { return nil }
 
-        let fallback = NSRunningApplication(processIdentifier: reference.pid)?.localizedName
-            ?? String(localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
-        var matches: [AXUIElement] = []
-        let targetIndex = max(0, reference.duplicateIndex)
-        for element in elements {
-            let rawTitle = string(of: element, kAXTitleAttribute) ?? ""
-            let effectiveTitle = rawTitle.isEmpty ? fallback : rawTitle
-            guard effectiveTitle == reference.title else { continue }
-            if rawTitle.isEmpty {
-                let subrole = string(of: element, kAXSubroleAttribute) ?? ""
-                guard subrole == (kAXStandardWindowSubrole as String) else { continue }
+        func matches(_ element: AXUIElement, proxy: Bool, title: String) -> Bool {
+            let candidate = WindowIdentityTable<AXUIElement>.Candidate(
+                element: element, number: proxy ? nil : Self.windowNumber(element),
+                title: title, isMenuProxy: proxy)
+            guard WindowIdentityTable<AXUIElement>.matches(record.candidate, candidate, equal: CFEqual)
+            else { return false }
+            if !CFEqual(record.candidate.element, element) {
+                return Self.axString(of: record.candidate.element, kAXRoleAttribute) == (kAXWindowRole as String)
+                    && Self.windowNumber(record.candidate.element) == record.candidate.number
             }
-            matches.append(element)
-            // Stop scanning remaining windows the instant we reach the requested occurrence.
-            if matches.count > targetIndex {
-                return .found(describe(element, isOffSpace: false))
-            }
+            return true
         }
-        guard let last = matches.last else { return .notFound }
-        return .found(describe(last, isOffSpace: false))
+        if !record.candidate.isMenuProxy {
+            let current = elements.filter { matches($0, proxy: false, title: reference.title) }
+            if current.count == 1, let element = current.first {
+                guard sharedState.lock.withLock({ sharedState.identities.record(pid: reference.pid, id: id) != nil })
+                else { return nil }
+                return describe(element, isOffSpace: false)
+            }
+            if current.count > 1 { return nil }
+        }
+        // Cross-Space recovery is only attempted for a reference already known to be elsewhere.
+        guard reference.isOffSpace else { return nil }
+        let available = listableWindows(for: reference.pid)
+        if record.candidate.isMenuProxy,
+           available.filter({ $0.title == record.candidate.title }).count != 1 { return nil }
+        let candidates = available.filter {
+            matches($0.element, proxy: $0.isMenuProxy, title: $0.title)
+        }
+        guard candidates.count == 1, let candidate = candidates.first,
+              sharedState.lock.withLock({ sharedState.identities.record(pid: reference.pid, id: id) != nil })
+        else { return nil }
+        return candidate
     }
 
-    /// Re-finds the windows a reference could name. Untitled windows were given the app's name when
-    /// the reference was built, so they have to be matched on that same substitution.
-    private func matchingWindows(for reference: WindowRef) -> [AppWindow] {
-        let fallback = NSRunningApplication(processIdentifier: reference.pid)?.localizedName
-            ?? String(localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
-        return listableWindows(for: reference.pid).filter {
-            ($0.title.isEmpty ? fallback : $0.title) == reference.title
+    /// Reliably activates `app` from a background agent (`LSUIElement`), working around macOS 14+
+    /// cooperative activation rules that can silently ignore bare `NSRunningApplication.activate()`.
+    private func bringAppToFront(_ app: NSRunningApplication, token: UUID, raising element: AXUIElement? = nil) {
+        if app.isHidden { app.unhide() }
+        let wasActive = app.isActive
+        NSApplication.shared.yieldActivation(to: app)
+        let activated = app.activate()
+        guard !wasActive else { return }
+
+        if let bundleURL = app.bundleURL {
+            let sameBundleCount = app.bundleIdentifier.map {
+                NSRunningApplication.runningApplications(withBundleIdentifier: $0).count
+            } ?? 1
+            if sameBundleCount <= 1 {
+                let url = ApplicationURL.normalised(bundleURL)
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                let boxed = element.map { UncheckedAXElements(elements: [$0]) }
+                let pid = app.processIdentifier
+                let number = element.flatMap(Self.windowNumber)
+                NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] running, error in
+                    guard let boxed, error == nil, running?.processIdentifier == pid else { return }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.activationRequests.finish("window", token: token),
+                              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                              let target = boxed.elements.first,
+                              Self.axString(of: target, kAXRoleAttribute) == kAXWindowRole as String,
+                              (number == nil || number == Self.windowNumber(target)),
+                              Self.axBool(of: target, kAXMinimizedAttribute) == false else { return }
+                        AXUIElementSetMessagingTimeout(target, WindowService.messagingTimeout)
+                        _ = AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+                    }
+                }
+                return
+            }
+        }
+        if !activated {
+            _ = app.activate(options: [.activateAllWindows])
         }
     }
 
-    func raise(_ window: AppWindow, pid: pid_t) {
+    /// Attempts `kAXRaiseAction` first and falls back to `kAXMainAttribute = true` when the target
+    /// window does not support raise (e.g. Ghostty, Qt/Electron custom chrome). Returns `true` when
+    /// `kAXRaiseAction` succeeded and should be re-applied after bringing the process forward.
+    nonisolated static func performAXRaiseOrMain(
+        performRaise: () -> AXError,
+        setMain: () -> AXError
+    ) -> Bool {
+        let status = performRaise()
+        if status != .success {
+            _ = setMain()
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func raise(_ window: AppWindow, pid: pid_t) -> Bool {
+        let token = activationRequests.begin("window")
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return false
+        }
+        if app.isHidden { app.unhide() }
+
         if window.isMenuProxy {
             // Measured: the app has to be frontmost before its menu item will carry us across the
             // Space, so the activation leads and the press follows a beat later.
-            NSRunningApplication(processIdentifier: pid)?.activate()
+            bringAppToFront(app, token: token)
             let item = window.element
-            DispatchQueue.main.asyncAfter(deadline: .now() + WindowService.menuPressDelay) {
-                AXUIElementPerformAction(item, kAXPressAction as CFString)
+            let title = window.title
+            DispatchQueue.main.asyncAfter(deadline: .now() + WindowService.menuPressDelay) { [weak self] in
+                guard let self, self.activationRequests.finish("window", token: token),
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      self.string(of: item, kAXTitleAttribute) == title else { return }
+                let current = self.listableWindows(for: pid).filter { $0.title == title }
+                guard current.count == 1 else { return }
+                if current.first.map({ $0.isMenuProxy && CFEqual($0.element, item) }) == true {
+                    AXUIElementPerformAction(item, kAXPressAction as CFString)
+                }
             }
-            return
+            return true
         }
+        AXUIElementSetMessagingTimeout(window.element, WindowService.messagingTimeout)
         if window.isMinimized {
-            AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            _ = AXUIElementSetAttributeValue(
+                window.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
-        AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         // Raising makes it the app's front window; activating is then what follows it into its
-        // Space. Order matters — activate first and macOS goes to whichever window was already
-        // frontmost, which for a full-screen window elsewhere is the wrong one.
-        NSRunningApplication(processIdentifier: pid)?.activate()
+        // Space. Some non-standard windows (e.g. Ghostty, Qt/Electron custom chrome) return
+        // `actionUnsupported` for `kAXRaiseAction`, so fall back to `kAXMainAttribute` for
+        // same-process window switching and never block bringing the app forward.
+        let shouldReRaise = Self.performAXRaiseOrMain(
+            performRaise: { AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) },
+            setMain: {
+                AXUIElementSetAttributeValue(
+                    window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            })
+        bringAppToFront(app, token: token, raising: shouldReRaise ? window.element : nil)
+        return true
     }
 
     private func string(of element: AXUIElement, _ attribute: String) -> String? {

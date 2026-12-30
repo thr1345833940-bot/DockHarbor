@@ -19,6 +19,7 @@ struct CatalogEntry: Equatable, Sendable {
     var category: AppCategory = .other
     /// When this app was added to its Applications folder, when available.
     var installedAt: Date?
+    var iconModifiedAt: Date?
     var bundleID: String?
     /// Drawn when there is no file to take an icon from.
     var symbolName: String?
@@ -84,14 +85,20 @@ enum AppCatalog {
             // Collapse aliases of the same package, retaining separately installed copies.
             let key = url.resolvingSymlinksInPath().standardizedFileURL.path
             guard seen.insert(key).inserted else { continue }
-            // A background agent is not something you launch. Skipping them is what keeps the
-            // grouped list readable: they are the bulk of what has no category to group by.
-            guard !info.isAgent else { continue }
+            // Truly faceless background-only daemons (`LSBackgroundOnly`) are not launchable apps.
+            // Menu-bar / accessory UI apps (`LSUIElement`, e.g. Splits, Telas, Zones, Snipaste)
+            // ARE user-facing apps and must remain discoverable in the launcher and desktop.
+            guard !info.isBackgroundOnly else { continue }
             var entry = CatalogEntry(
                 url: url,
                 name: displayName(for: url, fileManager: fileManager),
                 category: info.category ?? fallbackCategory(for: url))
             entry.bundleID = info.bundleID
+            let iconDates = [url, url.appendingPathComponent("Contents/Info.plist"),
+                             url.appendingPathComponent("Contents/Resources")].compactMap {
+                (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }
+            entry.iconModifiedAt = iconDates.max()
             if !url.standardizedFileURL.path.hasPrefix("/System/") {
                 let dates = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
                 entry.installedAt = dates?.addedToDirectoryDate ?? dates?.creationDate
@@ -135,7 +142,7 @@ enum AppCatalog {
     // MARK: - Bundle metadata
 
     private struct BundleInfo {
-        var isAgent = false
+        var isBackgroundOnly = false
         var category: AppCategory?
         var bundleID: String?
     }
@@ -150,7 +157,7 @@ enum AppCatalog {
         else { return BundleInfo() }
 
         return BundleInfo(
-            isAgent: flag(keys["LSUIElement"]) || flag(keys["LSBackgroundOnly"]),
+            isBackgroundOnly: flag(keys["LSBackgroundOnly"]),
             category: AppCategory.declared(keys["LSApplicationCategoryType"] as? String),
             bundleID: keys["CFBundleIdentifier"] as? String)
     }
@@ -172,9 +179,17 @@ final class AppCatalogService {
     private(set) var entries: [CatalogEntry] = []
     /// Fired when a scan lands, so a launcher that opened mid-scan can fill itself in.
     var onChange: (() -> Void)?
+    var onIconsChanged: (() -> Void)?
+
+    private let scan: @Sendable ([URL]) -> [CatalogEntry]
+
+    init(scan: @escaping @Sendable ([URL]) -> [CatalogEntry] = { AppCatalog.scan(roots: $0) }) {
+        self.scan = scan
+    }
 
     private var lastScan = Date.distantPast
     private var isScanning = false
+    private var scanGeneration: UInt64 = 0
     private var needsScan = false
     private var roots = AppCatalog.defaultRoots
     private let monitor = AppDirectoryMonitor()
@@ -187,6 +202,7 @@ final class AppCatalogService {
             URL(fileURLWithPath: $0, isDirectory: true)
         }
         guard !started || next != roots else { return }
+        scanGeneration &+= 1
         roots = next
         started = true
         monitor.start(roots: roots) { [weak self] in self?.invalidate() }
@@ -202,6 +218,7 @@ final class AppCatalogService {
     /// Drops an explicitly uninstalled application immediately instead of keeping it alive for
     /// the 15-second in-place update grace period.
     func forget(url: URL) {
+        scanGeneration &+= 1
         let target = url.standardizedFileURL.path
         missingSince.removeValue(forKey: target)
         let before = entries.count
@@ -228,7 +245,18 @@ final class AppCatalogService {
         for path in paths { missingSince.removeValue(forKey: path) }
         let sorted = combined.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let changed = sorted != entries
-        if changed { entries = sorted }
+        if changed {
+            let previous = Dictionary(entries.compactMap { entry in entry.url.map { ($0.path, entry) } },
+                                      uniquingKeysWith: { first, _ in first })
+            if sorted.contains(where: { entry in
+                guard let url = entry.url, let old = previous[url.path] else { return false }
+                return old.iconModifiedAt != entry.iconModifiedAt
+            }) {
+                IconService.shared.clear()
+                onIconsChanged?()
+            }
+            entries = sorted
+        }
         expiryTask?.cancel()
         if let earliest = missingSince.values.min() {
             let delay = max(0.1, 15 - now.timeIntervalSince(earliest))
@@ -248,10 +276,12 @@ final class AppCatalogService {
         }
         isScanning = true
         let scanRoots = roots
+        let generation = scanGeneration
+        let scan = self.scan
         Task {
-            let scanned = await Task.detached(priority: .utility) { AppCatalog.scan(roots: scanRoots) }.value
+            let scanned = await Task.detached(priority: .utility) { scan(scanRoots) }.value
             self.isScanning = false
-            if scanRoots == self.roots {
+            if generation == self.scanGeneration, scanRoots == self.roots {
                 let changed = self.applyScan(scanned)
                 self.lastScan = Date()
                 if changed {

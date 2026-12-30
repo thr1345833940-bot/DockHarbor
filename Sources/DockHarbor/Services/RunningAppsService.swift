@@ -6,6 +6,7 @@ import AppKit
 final class RunningAppsService {
     private(set) var apps: [NSRunningApplication] = []
     var onChange: (() -> Void)?
+    private(set) var visibleRegularPIDs: Set<pid_t> = []
 
     /// Accessory apps that have a window right now — see `AccessoryAppsService`. Read through a
     /// closure rather than stored so the two services do not have to be built in a fixed order.
@@ -85,14 +86,21 @@ final class RunningAppsService {
     func refresh() {
         // Resolved once rather than per app: the closure walks the whole running-app list.
         let windowed = includesAccessory ? (accessoryPIDs?() ?? []) : []
+        var visible: Set<pid_t> = []
         apps = NSWorkspace.shared.runningApplications.filter {
-            RunningAppsService.isListed(
-                policy: $0.activationPolicy,
+            let policy = $0.activationPolicy
+            if policy == .regular, !$0.isHidden, !$0.isTerminated,
+               $0.processIdentifier != WindowService.ownPID {
+                visible.insert($0.processIdentifier)
+            }
+            return RunningAppsService.isListed(
+                policy: policy,
                 pid: $0.processIdentifier,
                 bundleID: $0.bundleIdentifier,
                 ownBundleID: ownBundleID,
                 windowed: windowed)
         }
+        visibleRegularPIDs = visible
         noteLaunchProgress()
         // Always notify: activation and hide changes are invisible in the list itself but do change
         // how cells draw, and rebuilding the (tiny) item array is cheaper than diffing it.

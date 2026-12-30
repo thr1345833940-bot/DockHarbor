@@ -27,24 +27,48 @@ private enum PreferencesCopy {
         comment: "Why a toggle that would remove the last route to Settings is locked on")
 }
 
-/// A footer's house style. Grouped forms already draw footers small and secondary; saying so
-/// explicitly keeps the conditional multi-paragraph footers below matching the one-liners.
+/// Compact contextual help, with full explanatory text available in a popover.
 private struct FooterText: View {
     private let lines: [String]
+    @State private var showingHelp = false
+    private var showsSummary = true
 
     init(_ lines: String?...) { self.lines = lines.compactMap { $0 } }
+
+    func helpOnly() -> Self {
+        var copy = self
+        copy.showsSummary = false
+        return copy
+    }
 
     @ViewBuilder
     var body: some View {
         // A section whose note is conditional passes nothing rather than an empty string; an empty
         // VStack still claims the footer's padding and leaves a gap under the group.
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(lines, id: \.self) { Text($0) }
+            HStack {
+                if showsSummary {
+                    Text(lines[0]).lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                Button {
+                    showingHelp.toggle()
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("More Information"))
+                .popover(isPresented: $showingHelp) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(lines, id: \.self) { Text($0) }
+                    }
+                    .padding()
+                    .frame(width: 340, alignment: .leading)
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+
         }
     }
 }
@@ -61,38 +85,45 @@ struct AppearancePane: View {
             Section {
                 DesignPresetPicker(settings: $store.settings)
             } header: {
-                Text("Design")
-            } footer: {
-                FooterText(designNote)
+                HStack {
+                    Text("Design")
+                    FooterText(designNote).helpOnly()
+                }
             }
 
             Section {
                 Picker("Position", selection: $store.settings.edge) {
                     ForEach(BarEdge.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Scale", selection: $store.settings.barSize) {
+                Picker("Bar Height", selection: $store.settings.barSize) {
                     ForEach(BarSize.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Size", selection: $store.settings.spanMode) {
+                LabeledContent("Thickness") {
+                    HStack {
+                        Slider(value: $store.settings.thicknessNudge, in: -6...12, step: 1)
+                        Text(nudgeLabel).monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: 74, alignment: .trailing)
+                    }
+                }
+                Picker("Bar Width", selection: $store.settings.spanMode) {
                     ForEach(SpanMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Items", selection: $store.settings.itemStyle) {
+                Picker("Button Style", selection: $store.settings.itemStyle) {
                     ForEach(BarItemStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .disabled(settings.edge.isVertical)
-                .help(settings.edge.isVertical
-                    ? "A left or right bar has no room for labels."
-                    : "Whether each item is an icon or an icon with its name.")
+                .help(
+                    settings.edge.isVertical
+                        ? "A left or right bar has no room for labels."
+                        : "Whether each item is an icon or an icon with its name.")
 
                 if settings.itemStyle == .expanded && !settings.edge.isVertical {
-                    Toggle("Give each window its own button", isOn: $store.settings.separateWindows)
-                        .disabled(settings.spanMode != .fullSpan)
-                        .help(settings.spanMode == .fullSpan
-                            ? "One button per window instead of one per app."
-                            : "Needs Size set to span the screen edge.")
-
-                    LabeledContent(settings.spanMode == .fullSpan ? "Button width" : "Widest button") {
-                        Stepper(value: $store.settings.expandedItemWidth, in: 72...320, step: 4) {
+                    LabeledContent(
+                        settings.spanMode == .fullSpan
+                            ? String(localized: "Button width") : String(localized: "Widest button")
+                    ) {
+                        HStack {
+                            Slider(value: $store.settings.expandedItemWidth, in: 72...320, step: 4)
                             Text(verbatim: "\(Int(settings.expandedItemWidth)) pt").monospacedDigit()
                         }
                     }
@@ -104,20 +135,24 @@ struct AppearancePane: View {
                     }
                 }
 
-                Picker("Align icons", selection: $store.settings.itemAlignment) {
+                Picker("Alignment", selection: $store.settings.itemAlignment) {
                     ForEach(ItemAlignment.allCases, id: \.self) {
                         Text($0.title(for: settings.edge)).tag($0)
                     }
                 }
                 .disabled(settings.spanMode != .fullSpan)
-                .help(settings.spanMode == .fullSpan
-                    ? "Where the items sit along the bar."
-                    : "A bar that hugs its icons has no spare room to align them in.")
+                .help(
+                    settings.spanMode == .fullSpan
+                        ? "Where the items sit along the bar."
+                        : "A bar that hugs its icons has no spare room to align them in.")
             } header: {
-                Text("Layout")
-            } footer: {
-                FooterText(settings.itemStyle == .expanded && settings.edge.isVertical
-                    ? verticalLabelNote : nil)
+                HStack {
+                    Text("Layout")
+                    FooterText(
+                        settings.itemStyle == .expanded && settings.edge.isVertical
+                            ? verticalLabelNote : nil
+                    ).helpOnly()
+                }
             }
 
             Section {
@@ -128,13 +163,15 @@ struct AppearancePane: View {
                     ForEach(BarAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 if settings.material == .custom {
-                    ColorPicker("Colour", selection: Binding(
-                        get: { Color(nsColor: settings.tint.color).opacity(1) },
-                        set: { colour in
-                            store.settings.tint = BarTint(
-                                color: NSColor(colour), opacity: store.settings.tint.opacity)
-                        }
-                    ), supportsOpacity: false)
+                    ColorPicker(
+                        "Colour",
+                        selection: Binding(
+                            get: { Color(nsColor: settings.tint.color).opacity(1) },
+                            set: { colour in
+                                store.settings.tint = BarTint(
+                                    color: NSColor(colour), opacity: store.settings.tint.opacity)
+                            }
+                        ), supportsOpacity: false)
                     LabeledContent("Opacity") {
                         HStack {
                             Slider(value: $store.settings.tint.opacity, in: 0.15...1, step: 0.05)
@@ -145,19 +182,13 @@ struct AppearancePane: View {
                     }
                 }
             } header: {
-                Text("Material")
-            } footer: {
-                FooterText(settings.material == .custom ? customMaterialNote : nil)
+                HStack {
+                    Text("Material")
+                    FooterText(settings.material == .custom ? customMaterialNote : nil).helpOnly()
+                }
             }
 
             Section {
-                LabeledContent("Thickness") {
-                    HStack {
-                        Slider(value: $store.settings.thicknessNudge, in: -6...12, step: 1)
-                        Text(nudgeLabel).monospacedDigit().foregroundStyle(.secondary)
-                            .frame(width: 74, alignment: .trailing)
-                    }
-                }
                 LabeledContent("Icon padding") {
                     Stepper(value: $store.settings.iconPadding, in: 0...8, step: 1) {
                         Text(verbatim: "\(Int(settings.iconPadding)) pt").monospacedDigit()
@@ -174,13 +205,15 @@ struct AppearancePane: View {
                     }
                 }
                 .disabled(settings.spanMode == .fullSpan)
-                .help(settings.spanMode == .fullSpan
-                    ? "A bar that spans the screen edge squares off its corners."
-                    : "How rounded the bar's corners are.")
+                .help(
+                    settings.spanMode == .fullSpan
+                        ? "A bar that spans the screen edge squares off its corners."
+                        : "How rounded the bar's corners are.")
             } header: {
-                Text("Metrics")
-            } footer: {
-                FooterText(appearanceNote)
+                HStack {
+                    Text("Metrics")
+                    FooterText(appearanceNote).helpOnly()
+                }
             }
         }
         .formStyle(.grouped)
@@ -259,16 +292,22 @@ struct ContentsPane: View {
         Form {
             Section {
                 Toggle("Show running apps that aren't pinned", isOn: $store.settings.showRunningUnpinned)
-                Toggle("Show menu-bar apps while they have a window",
-                       isOn: $store.settings.showAccessoryApps)
-                    .disabled(!settings.showRunningUnpinned)
-                    .help(settings.showRunningUnpinned
+                Toggle(
+                    "Show menu-bar apps while they have a window",
+                    isOn: $store.settings.showAccessoryApps
+                )
+                .disabled(!settings.showRunningUnpinned)
+                .help(
+                    settings.showRunningUnpinned
                         ? "A menu-bar app gets a cell only while a window of its own is open."
                         : "Only applies when running apps that aren't pinned are shown.")
                 if settings.tracksAccessoryApps, accessibility != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Listing their windows needs Accessibility.",
-                        comment: "Why showing menu-bar apps with a window needs a permission that isn't granted")
+                    PermissionPrompt(
+                        message: String(
+                            localized: "Listing their windows needs Accessibility.",
+                            comment:
+                                "Why showing menu-bar apps with a window needs a permission that isn't granted"
+                        )
                     ) {
                         actions?.requestAccessibility()
                         accessibility = PermissionsService.accessibilityStatus
@@ -279,9 +318,12 @@ struct ContentsPane: View {
                 }
                 .help("Apps that keep running after their last window closes.")
                 if settings.onlyMarkAppsWithWindows, accessibility != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Telling which apps have no windows needs Accessibility.",
-                        comment: "Why marking only apps with open windows needs a permission that isn't granted")
+                    PermissionPrompt(
+                        message: String(
+                            localized: "Telling which apps have no windows needs Accessibility.",
+                            comment:
+                                "Why marking only apps with open windows needs a permission that isn't granted"
+                        )
                     ) {
                         actions?.requestAccessibility()
                         accessibility = PermissionsService.accessibilityStatus
@@ -289,38 +331,83 @@ struct ContentsPane: View {
                 }
                 Toggle("Show the Trash", isOn: $store.settings.showTrash)
                 Toggle("Show disks and connected servers", isOn: $store.settings.showVolumes)
-                    .help("External disks, disk images and servers, beside the Trash, with Eject in their menu.")
-                Toggle("Keep pinned apps in their own group", isOn: $store.settings.separatePinGroup)
-                    .disabled(!settings.drawsLabels)
-                    .help(settings.drawsLabels
+                    .help(
+                        "External disks, disk images and servers, beside the Trash, with Eject in their menu."
+                    )
+                Toggle(isOn: $store.settings.separatePinGroup) {
+                    VStack(alignment: .leading) {
+                        Text("Keep pinned apps in their own group")
+                        Text("Only applies when items show labels.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!settings.drawsLabels)
+                .help(
+                    settings.drawsLabels
                         ? "Pinned apps that are not running sit together as compact icons."
                         : "Only applies when items show labels.")
             } header: {
-                Text("Items")
-            } footer: {
-                FooterText(
-                    settings.showAccessoryApps ? accessoryNote : nil,
-                    settings.windowlessApps == .unmarked ? unmarkedNote : nil,
-                    settings.windowlessApps == .hidden ? windowlessHiddenNote : nil,
-                    settings.showVolumes ? volumesNote : nil,
-                    pinGroupNote)
+                HStack {
+                    Text("Items")
+                    FooterText(
+                        settings.showAccessoryApps ? accessoryNote : nil,
+                        settings.windowlessApps == .unmarked ? unmarkedNote : nil,
+                        settings.windowlessApps == .hidden ? windowlessHiddenNote : nil,
+                        settings.showVolumes ? volumesNote : nil,
+                        pinGroupNote
+                    ).helpOnly()
+                }
+            }
+
+            Section {
+                Toggle("Show the Apps Menu", isOn: $store.settings.showAppsMenu)
+                    .disabled(!settings.showStatusItem)
+                Picker("List", selection: $store.settings.appsMenuSource) {
+                    ForEach(AppsMenuSource.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.showAppsMenu)
+                Toggle(
+                    "Also list System Settings, folders and power actions",
+                    isOn: $store.settings.showSystemItems
+                )
+                .disabled(settings.appsMenuSource != .allApps)
+                .help(
+                    settings.appsMenuSource == .allApps
+                        ? "They sit after the applications and answer the same search."
+                        : "Only the All Applications list has room for them.")
+                Toggle("Show the menu bar icon", isOn: $store.settings.showStatusItem)
+                    .disabled(!settings.showAppsMenu)
+            } header: {
+                HStack {
+                    Text("Apps Menu")
+                    FooterText(
+                        settings.showStatusItem ? settings.appsMenuSource.detail : PreferencesCopy.lastRoute,
+                        settings.showSystemItems && settings.appsMenuSource == .allApps
+                            ? systemItemsNote : nil,
+                        settings.showAppsMenu ? statusItemNote : PreferencesCopy.lastRoute
+                    ).helpOnly()
+                }
             }
 
             Section {
                 Toggle("Read the lists macOS keeps for the Dock", isOn: $store.settings.recentDocumentLists)
                 if settings.recentDocumentLists, fullDiskAccess != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Needs Full Disk Access.",
-                        comment: "Why reading the Dock's recent-document lists needs a permission that isn't granted")
+                    PermissionPrompt(
+                        message: String(
+                            localized: "Needs Full Disk Access.",
+                            comment:
+                                "Why reading the Dock's recent-document lists needs a permission that isn't granted"
+                        )
                     ) {
                         PermissionsService.openFullDiskAccessSettings()
                         fullDiskAccess = PermissionsService.fullDiskAccessStatus
                     }
                 }
             } header: {
-                Text("Recent Documents")
-            } footer: {
-                FooterText(recentDocumentsNote)
+                HStack {
+                    Text("Recent Documents")
+                    FooterText(recentDocumentsNote).helpOnly()
+                }
             }
 
             Section {
@@ -333,63 +420,62 @@ struct ContentsPane: View {
                         ForEach(ClockFormat.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(settings.clockStyle != .digital || settings.edge.isVertical)
-                    .help(settings.clockStyle != .digital
-                        ? "Only a digital clock has a date to show."
-                        : "What the clock puts beside the time.")
+                    .help(
+                        settings.clockStyle != .digital
+                            ? "Only a digital clock has a date to show."
+                            : "What the clock puts beside the time.")
                 }
             } header: {
-                Text("Clock")
-            } footer: {
-                FooterText(settings.showClock ? clockNote : nil)
+                HStack {
+                    Text("Clock")
+                    FooterText(settings.showClock ? clockNote : nil).helpOnly()
+                }
             }
 
             Section {
                 Toggle("Show number badges", isOn: $store.settings.showBadges)
-                Button("Edit Badge Sources…") { actions?.revealBadgeConfiguration() }
-                    .disabled(!settings.showBadges)
+
             } header: {
-                Text("Badges")
-            } footer: {
-                FooterText(badgeNote)
+                HStack {
+                    Text("Badges")
+                    FooterText(badgeNote).helpOnly()
+                }
             }
 
             Section {
                 Toggle("Show progress bars", isOn: $store.settings.showProgress)
                 Toggle("Ask media players where they are", isOn: $store.settings.mediaProgress)
                     .disabled(!settings.showProgress)
-                Button("Edit Progress Sources…") { actions?.revealProgressConfiguration() }
-                    .disabled(!settings.showProgress)
-            } header: {
-                Text("Progress")
-            } footer: {
-                FooterText(
-                    progressNote,
-                    settings.showProgress && settings.mediaProgress ? mediaProgressNote : nil)
-            }
 
-            Section {
-                Button("Custom Icons Folder…") { actions?.revealIconOverrides() }
             } header: {
-                Text("Icons")
-            } footer: {
-                FooterText(iconNote)
+                HStack {
+                    Text("Progress")
+                    FooterText(
+                        progressNote,
+                        settings.showProgress && settings.mediaProgress ? mediaProgressNote : nil
+                    ).helpOnly()
+                }
             }
 
             Section {
                 Toggle("Highlight apps that need attention", isOn: $store.settings.highlightAttention)
                 if accessibility != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Needs Accessibility.",
-                        comment: "Why highlighting apps that need attention needs a permission that isn't granted")
+                    PermissionPrompt(
+                        message: String(
+                            localized: "Needs Accessibility.",
+                            comment:
+                                "Why highlighting apps that need attention needs a permission that isn't granted"
+                        )
                     ) {
                         actions?.requestAccessibility()
                         accessibility = PermissionsService.accessibilityStatus
                     }
                 }
             } header: {
-                Text("Attention")
-            } footer: {
-                FooterText(attentionNote)
+                HStack {
+                    Text("Attention")
+                    FooterText(attentionNote).helpOnly()
+                }
             }
         }
         .formStyle(.grouped)
@@ -398,6 +484,20 @@ struct ContentsPane: View {
             fullDiskAccess = PermissionsService.fullDiskAccessStatus
         }
     }
+
+    private let systemItemsNote = String(
+        localized: """
+            They sit after the applications and are found by the same search — type “displ” for \
+            Displays, “downl” for Downloads, “restart” to restart.
+            """,
+        comment: "Footer under the system items toggle")
+
+    private let statusItemNote = String(
+        localized: """
+            Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens \
+            this window, so you can bring the icon back.
+            """,
+        comment: "Footer under the Show the menu bar icon toggle")
 
     private let recentDocumentsNote = String(
         localized: """
@@ -468,18 +568,6 @@ struct ContentsPane: View {
             """,
         comment: "Footer under the badges toggle")
 
-    private let iconNote = String(
-        localized: """
-            Drop an image named after an app's bundle identifier — com.apple.Safari.png — to replace \
-            its icon on the bar; “trash” and “apps-menu” name the other two. The folder opens with a \
-            note explaining it, and changes show up straight away. Pinned folders and files are not \
-            listed there because a path is not a filename: set those in Finder with Get Info, and the \
-            bar draws whatever Finder reports.
-
-            To rename a cell, right-click it and choose Rename.
-            """,
-        comment: "Footer under the custom icons button")
-
     private let progressNote = String(
         localized: """
             A cell that has something under way fills up: icons-only bars draw a bar where the running \
@@ -535,6 +623,8 @@ struct BehaviourPane: View {
     @Bindable var store: SettingsStore
     weak var actions: (any PreferencesActions)?
 
+    var displaysOnly = false
+
     @State private var accessibility = PermissionsService.accessibilityStatus
     @State private var screenRecording = PermissionsService.screenRecordingStatus
     /// Read on appear and after each recording, since they can change in System Settings while this
@@ -545,163 +635,243 @@ struct BehaviourPane: View {
     @State private var connectedDisplays = ScreenMetrics.connectedDisplays()
     @State private var selectedDisplayKey = ""
 
+    private var reservationLimitation: DockReservationPolicy.Limitation? {
+        let screens = NSScreen.screens
+        let primary: Settings
+        if let menuBar = ScreenMetrics.menuBarScreen {
+            let key = ScreenMetrics.displayKey(of: menuBar, among: screens)
+            primary = settings.effectiveSettings(for: key)
+        } else {
+            primary = settings
+        }
+        return DockReservationPolicy.limitation(
+            screenMode: settings.screenMode, displayCount: screens.count,
+            thickness: primary.totalThickness, barMayHide: primary.autohide)
+    }
+
     private var settings: Settings { store.settings }
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Show the Apps Menu", isOn: $store.settings.showAppsMenu)
-                    .disabled(!settings.showStatusItem)
-                Picker("List", selection: $store.settings.appsMenuSource) {
-                    ForEach(AppsMenuSource.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .disabled(!settings.showAppsMenu)
-                Toggle("Also list System Settings, folders and power actions",
-                       isOn: $store.settings.showSystemItems)
-                    .disabled(settings.appsMenuSource != .allApps)
-                    .help(settings.appsMenuSource == .allApps
-                        ? "They sit after the applications and answer the same search."
-                        : "Only the All Applications list has room for them.")
-                Picker("Shortcut", selection: $store.settings.appsMenuHotKey) {
-                    ForEach(AppsMenuHotKey.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                if settings.appsMenuHotKey == .custom {
-                    LabeledContent("Custom shortcut") {
-                        recorder(for: .appsMenu, settings.appsMenuCustomHotKey) {
-                            store.settings.appsMenuCustomHotKey = $0
-                        }
+            if !displaysOnly {
+                Section {
+                    Picker("Shortcut", selection: $store.settings.appsMenuHotKey) {
+                        ForEach(AppsMenuHotKey.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                }
-                hotKeyWarning(for: .appsMenu)
-            } header: {
-                Text("Apps Menu")
-            } footer: {
-                FooterText(
-                    settings.showStatusItem
-                        ? settings.appsMenuSource.detail : PreferencesCopy.lastRoute,
-                    settings.showSystemItems && settings.appsMenuSource == .allApps
-                        ? systemItemsNote : nil,
-                    appsMenuHotKeyNote)
-            }
-
-            Section {
-                Toggle("Hide the bar until the pointer reaches the edge", isOn: $store.settings.autohide)
-                Group {
-                    LabeledContent("Reveal after") {
-                        Slider(value: $store.settings.revealDelay, in: 0...1, step: 0.05) {
-                            Text(String(format: "%.2fs", settings.revealDelay)).monospacedDigit()
-                        }
-                    }
-                    LabeledContent("Hide after") {
-                        Slider(value: $store.settings.hideDelay, in: 0.1...2, step: 0.05) {
-                            Text(String(format: "%.2fs", settings.hideDelay)).monospacedDigit()
-                        }
-                    }
-                    Toggle("Reveal with a shortcut", isOn: $store.settings.revealHotKeyEnabled)
-                    if settings.revealHotKeyEnabled {
-                        LabeledContent("Shortcut") {
-                            recorder(for: .reveal, settings.revealHotKey) {
-                                store.settings.revealHotKey = $0
+                    if settings.appsMenuHotKey == .custom {
+                        LabeledContent("Custom shortcut") {
+                            recorder(for: .appsMenu, settings.appsMenuCustomHotKey) {
+                                store.settings.appsMenuCustomHotKey = $0
                             }
                         }
-                        hotKeyWarning(for: .reveal)
+                    }
+                    hotKeyWarning(for: .appsMenu)
+                } header: {
+                    HStack {
+                        Text("Apps Menu")
+                        FooterText(
+                            appsMenuHotKeyNote
+                        ).helpOnly()
                     }
                 }
-                .disabled(!settings.autohide)
-            } header: {
-                Text("Auto-hide")
-            }
 
-            Section {
-                Toggle("Move focus to the bar with a shortcut", isOn: $store.settings.focusHotKeyEnabled)
-                if settings.focusHotKeyEnabled {
-                    LabeledContent("Shortcut") {
-                        recorder(for: .focus, settings.focusHotKey) {
-                            store.settings.focusHotKey = $0
+                Section {
+                    Toggle("Hide the bar until the pointer reaches the edge", isOn: $store.settings.autohide)
+                    Group {
+                        LabeledContent("Reveal after") {
+                            HStack {
+                                Slider(value: $store.settings.revealDelay, in: 0...1, step: 0.05)
+                                Text(String(format: "%.2fs", settings.revealDelay)).monospacedDigit()
+                            }
+                        }
+                        LabeledContent("Hide after") {
+                            HStack {
+                                Slider(value: $store.settings.hideDelay, in: 0.1...2, step: 0.05)
+                                Text(String(format: "%.2fs", settings.hideDelay)).monospacedDigit()
+                            }
+                        }
+                        Toggle("Reveal with a shortcut", isOn: $store.settings.revealHotKeyEnabled)
+                        if settings.revealHotKeyEnabled {
+                            LabeledContent("Shortcut") {
+                                recorder(for: .reveal, settings.revealHotKey) {
+                                    store.settings.revealHotKey = $0
+                                }
+                            }
+                            hotKeyWarning(for: .reveal)
                         }
                     }
-                    hotKeyWarning(for: .focus)
+                    .disabled(!settings.autohide)
+                } header: {
+                    Text("Auto-hide")
                 }
-                Toggle(
-                    "Activate the first ten cells with \(settings.slotChord.title)",
-                    isOn: $store.settings.slotHotKeysEnabled)
-                if settings.slotHotKeysEnabled {
-                    Picker("Keys", selection: $store.settings.slotChord) {
-                        ForEach(SlotChord.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
-                    }
-                    hotKeyWarning(for: .slots)
-                }
-                Toggle(
-                    "Show processor and memory use while \(BarOverlay.activityChordName) is held",
-                    isOn: $store.settings.activityOverlayEnabled)
-            } header: {
-                Text("Keyboard")
-            } footer: {
-                FooterText(
-                    settings.focusHotKeyEnabled ? focusNote : nil,
-                    settings.slotHotKeysEnabled ? slotKeyNote : nil,
-                    settings.activityOverlayEnabled ? activityNote : nil,
-                    choosesHotKeys ? otherAppsNote : nil)
-            }
 
-            Section {
-                Picker("Show the bar on", selection: $store.settings.screenMode) {
-                    ForEach(ScreenMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                Section {
+                    Toggle("Move focus to the bar with a shortcut", isOn: $store.settings.focusHotKeyEnabled)
+                    if settings.focusHotKeyEnabled {
+                        LabeledContent("Shortcut") {
+                            recorder(for: .focus, settings.focusHotKey) {
+                                store.settings.focusHotKey = $0
+                            }
+                        }
+                        hotKeyWarning(for: .focus)
+                    }
+                    Toggle(
+                        "Activate the first ten cells with \(settings.slotChord.title)",
+                        isOn: $store.settings.slotHotKeysEnabled)
+                    if settings.slotHotKeysEnabled {
+                        Picker("Keys", selection: $store.settings.slotChord) {
+                            ForEach(SlotChord.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
+                        }
+                        hotKeyWarning(for: .slots)
+                    }
+                    Toggle(
+                        "Show processor and memory use while \(BarOverlay.activityChordName) is held",
+                        isOn: $store.settings.activityOverlayEnabled)
+                } header: {
+                    HStack {
+                        Text("Keyboard")
+                        FooterText(
+                            settings.focusHotKeyEnabled ? focusNote : nil,
+                            settings.slotHotKeysEnabled ? slotKeyNote : nil,
+                            settings.activityOverlayEnabled ? activityNote : nil,
+                            choosesHotKeys ? otherAppsNote : nil
+                        ).helpOnly()
+                    }
                 }
-                Toggle("Show a preview of the window when hovering", isOn: $store.settings.windowPreviews)
-                Toggle("Scroll on an app to step through its windows", isOn: $store.settings.scrollStepsWindows)
+
+                Section {
+                    Toggle("Give each window its own button", isOn: $store.settings.separateWindows)
+                        .disabled(settings.spanMode != .fullSpan || !settings.drawsLabels)
+                        .help(
+                            settings.spanMode == .fullSpan
+                                ? "One button per window instead of one per app."
+                                : "Needs Size set to span the screen edge.")
+
+                    Toggle("Show a preview of the window when hovering", isOn: $store.settings.windowPreviews)
+                    Toggle(
+                        "Scroll on an app to step through its windows",
+                        isOn: $store.settings.scrollStepsWindows
+                    )
                     .help("Up for the next window, down for the one before. Needs Accessibility.")
-                Picker("Order apps", selection: $store.settings.sortOrder) {
-                    ForEach(SortOrder.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-            } header: {
-                Text("Displays")
-            } footer: {
-                FooterText(
-                    settings.screenMode == .perDisplay ? perDisplayNote : nil,
-                    settings.windowPreviews && screenRecording != .granted ? previewNote : nil,
-                    settings.sortOrder != .manual ? sortOrderNote : nil)
-            }
-
-            perDisplaySection
-
-            Section {
-                Picker("In full screen", selection: $store.settings.fullScreenBehavior) {
-                    ForEach(FullScreenBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .disabled(accessibility != .granted)
-
-                if accessibility != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Detecting full screen needs Accessibility.",
-                        comment: "Why the full-screen behaviour needs a permission that isn't granted")
-                    ) {
-                        actions?.requestAccessibility()
-                        accessibility = PermissionsService.accessibilityStatus
+                    Picker("Order apps", selection: $store.settings.sortOrder) {
+                        ForEach(SortOrder.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Windows")
+                        FooterText(
+                            settings.windowPreviews && screenRecording != .granted ? previewNote : nil,
+                            settings.sortOrder != .manual ? sortOrderNote : nil
+                        ).helpOnly()
                     }
                 }
-            } header: {
-                Text("Full Screen")
-            } footer: {
-                FooterText(fullScreenNote)
+
+            } else {
+                Section {
+                    Picker("Show the bar on", selection: $store.settings.screenMode) {
+                        ForEach(ScreenMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Displays")
+                        FooterText(settings.screenMode == .perDisplay ? perDisplayNote : nil).helpOnly()
+                    }
+                }
+                perDisplaySection
+
+                Section {
+                    Picker("In full screen", selection: $store.settings.fullScreenBehavior) {
+                        ForEach(FullScreenBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .disabled(accessibility != .granted)
+
+                    if accessibility != .granted {
+                        PermissionPrompt(
+                            message: String(
+                                localized: "Detecting full screen needs Accessibility.",
+                                comment: "Why the full-screen behaviour needs a permission that isn't granted"
+                            )
+                        ) {
+                            actions?.requestAccessibility()
+                            accessibility = PermissionsService.accessibilityStatus
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Full Screen")
+                        FooterText(fullScreenNote).helpOnly()
+                    }
+                }
+                Section {
+                    Toggle("Keep windows clear of the bar", isOn: $store.settings.keepWindowsClearOfBar)
+                        .help(
+                            "Automatically keeps standard windows from overlapping visible bars across every physical and virtual display."
+                        )
+                    if settings.keepWindowsClearOfBar, accessibility != .granted {
+                        PermissionPrompt(
+                            message: String(
+                                localized: "Keeping windows clear of the bar needs Accessibility.",
+                                comment:
+                                    "Why keeping windows clear of the bar needs a permission that isn't granted"
+                            )
+                        ) {
+                            actions?.requestAccessibility()
+                            accessibility = PermissionsService.accessibilityStatus
+                        }
+                    }
+                    Toggle("Reserve screen space for the bar", isOn: $store.settings.reserveScreenSpace)
+                        .disabled(!settings.suppressSystemDock)
+                        .help(
+                            settings.suppressSystemDock
+                                ? "Maximised windows stop short of the bar."
+                                : "Only applies while the system Dock is hidden.")
+                    if settings.suppressSystemDock && settings.reserveScreenSpace {
+                        switch reservationLimitation {
+                        case .multipleDisplays:
+                            Text(
+                                "With multiple displays and the bar on the main display only, DockHarbor hides the system Dock without reserving space."
+                            )
+                            .foregroundStyle(.secondary)
+                        case .thinBar:
+                            Text(
+                                "This bar is too thin to reliably cover the system Dock. DockHarbor hides it without reserving space."
+                            )
+                            .foregroundStyle(.secondary)
+                        case .hiddenBar:
+                            Text("Space is not reserved while the bar auto-hides.")
+                                .foregroundStyle(.secondary)
+                        case nil:
+                            EmptyView()
+                        }
+                    }
+                } footer: {
+                    FooterText(
+                        String(
+                            localized:
+                                "Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display.",
+                            comment: "System Dock preferences footer"))
+
+                }
             }
         }
         .formStyle(.grouped)
         .onAppear {
             accessibility = PermissionsService.accessibilityStatus
             screenRecording = PermissionsService.screenRecordingStatus
-            systemShortcuts = SystemShortcuts.enabled()
-            refreshDisplays()
+            if displaysOnly { refreshDisplays() } else { systemShortcuts = SystemShortcuts.enabled() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            refreshDisplays()
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+        ) { _ in
+            if displaysOnly { refreshDisplays() }
         }
     }
 
     private var displayChoices: [(key: String, label: String, name: String)] {
         var list = connectedDisplays.map { (key: $0.key, label: $0.summaryLabel, name: $0.name) }
         let liveKeys = Set(list.map(\.key))
-        let disconnected = String(localized: "Disconnected", comment: "Tag for a saved display not currently connected")
+        let disconnected = String(
+            localized: "Disconnected", comment: "Tag for a saved display not currently connected")
         for key in settings.displayOverrides.keys.sorted() where !liveKeys.contains(key) {
             let name = settings.displayOverrides[key]?.displayName ?? key
             let label = "\(name) (\(disconnected))"
@@ -737,7 +907,8 @@ struct BehaviourPane: View {
     private var perDisplaySection: some View {
         let choices = displayChoices
         if !choices.isEmpty {
-            let activeKey = choices.contains(where: { $0.key == selectedDisplayKey })
+            let activeKey =
+                choices.contains(where: { $0.key == selectedDisplayKey })
                 ? selectedDisplayKey : choices[0].key
             let activeName = choices.first(where: { $0.key == activeKey })?.name ?? activeKey
             let currentOverride = settings.displayOverrides[activeKey]
@@ -745,51 +916,82 @@ struct BehaviourPane: View {
             let effectiveEdge = currentOverride?.edge ?? settings.edge
 
             Section {
-                Picker("Display", selection: Binding(
-                    get: { activeKey },
-                    set: { selectedDisplayKey = $0 }
-                )) {
+                Picker(
+                    "Display",
+                    selection: Binding(
+                        get: { activeKey },
+                        set: { selectedDisplayKey = $0 }
+                    )
+                ) {
                     ForEach(choices, id: \.key) { choice in
                         Text(verbatim: choice.label).tag(choice.key)
                     }
                 }
 
-                Picker("Bar on this display", selection: displayBinding(for: activeKey, displayName: activeName, \.showBar)) {
+                Picker(
+                    "Bar on this display",
+                    selection: displayBinding(for: activeKey, displayName: activeName, \.showBar)
+                ) {
                     Text("Follow Global").tag(Bool?.none)
                     Text("Show").tag(Bool?.some(true))
                     Text("Hide").tag(Bool?.some(false))
                 }
 
                 if !barDisabled {
-                    Picker("Position", selection: displayBinding(for: activeKey, displayName: activeName, \.edge)) {
+                    Picker(
+                        "Position", selection: displayBinding(for: activeKey, displayName: activeName, \.edge)
+                    ) {
                         Text("Follow Global").tag(BarEdge?.none)
                         ForEach(BarEdge.allCases, id: \.self) { Text($0.title).tag(BarEdge?.some($0)) }
                     }
-                    Picker("Size", selection: displayBinding(for: activeKey, displayName: activeName, \.spanMode)) {
+                    Picker(
+                        "Bar Width",
+                        selection: displayBinding(for: activeKey, displayName: activeName, \.spanMode)
+                    ) {
                         Text("Follow Global").tag(SpanMode?.none)
                         ForEach(SpanMode.allCases, id: \.self) { Text($0.title).tag(SpanMode?.some($0)) }
                     }
-                    Picker("Scale", selection: displayBinding(for: activeKey, displayName: activeName, \.barSize)) {
+                    Picker(
+                        "Bar Height",
+                        selection: displayBinding(for: activeKey, displayName: activeName, \.barSize)
+                    ) {
                         Text("Follow Global").tag(BarSize?.none)
                         ForEach(BarSize.allCases, id: \.self) { Text($0.title).tag(BarSize?.some($0)) }
                     }
-                    Picker("Items", selection: displayBinding(for: activeKey, displayName: activeName, \.itemStyle)) {
+                    Picker(
+                        "Button Style",
+                        selection: displayBinding(for: activeKey, displayName: activeName, \.itemStyle)
+                    ) {
                         Text("Follow Global").tag(BarItemStyle?.none)
-                        ForEach(BarItemStyle.allCases, id: \.self) { Text($0.title).tag(BarItemStyle?.some($0)) }
+                        ForEach(BarItemStyle.allCases, id: \.self) {
+                            Text($0.title).tag(BarItemStyle?.some($0))
+                        }
                     }
                     .disabled(effectiveEdge.isVertical)
-                    Picker("Auto-Hide", selection: displayBinding(for: activeKey, displayName: activeName, \.autohide)) {
+                    Picker(
+                        "Auto-Hide",
+                        selection: displayBinding(for: activeKey, displayName: activeName, \.autohide)
+                    ) {
                         Text("Follow Global").tag(Bool?.none)
                         Text("Off").tag(Bool?.some(false))
                         Text("On").tag(Bool?.some(true))
                     }
-                    Picker("Windows shown", selection: displayBinding(for: activeKey, displayName: activeName, \.onlyOwnWindows)) {
+                    Picker(
+                        "Windows shown",
+                        selection: displayBinding(for: activeKey, displayName: activeName, \.onlyOwnWindows)
+                    ) {
                         Text("Follow Global").tag(Bool?.none)
                         Text("All Displays").tag(Bool?.some(false))
                         Text("Each Display's Own Windows").tag(Bool?.some(true))
                     }
                 }
 
+                LabeledContent("Display Override") {
+                    Text(
+                        currentOverride == nil
+                            ? String(localized: "Follow Global") : String(localized: "Overridden")
+                    ).foregroundStyle(.secondary)
+                }
                 if currentOverride != nil {
                     Button("Reset This Display") {
                         store.settings.setDisplayOverride(nil, for: activeKey)
@@ -797,9 +999,10 @@ struct BehaviourPane: View {
                     }
                 }
             } header: {
-                Text("Per-Display Settings")
-            } footer: {
-                FooterText(perDisplayOverridesNote)
+                HStack {
+                    Text("Per-Display Settings")
+                    FooterText(perDisplayOverridesNote).helpOnly()
+                }
             }
         }
     }
@@ -834,9 +1037,10 @@ struct BehaviourPane: View {
             onRecordingChange: { recording in
                 actions?.setHotKeysSuspended(recording)
                 if !recording { systemShortcuts = SystemShortcuts.enabled() }
-            })
-            // Its own width, like every other control here, rather than the whole trailing column.
-            .fixedSize()
+            }
+        )
+        // Its own width, like every other control here, rather than the whole trailing column.
+        .fixedSize()
     }
 
     /// Whether any shortcut beyond the defaults — ⌃Esc and ⌃⌥⇥ — is in play, which is when it is
@@ -911,13 +1115,6 @@ struct BehaviourPane: View {
                 comment: "Footer under the display mode picker, without Accessibility")
     }
 
-    private let systemItemsNote = String(
-        localized: """
-            They sit after the applications and are found by the same search — type “displ” for \
-            Displays, “downl” for Downloads, “restart” to restart.
-            """,
-        comment: "Footer under the system items toggle")
-
     private var slotKeyNote: String {
         let chord = settings.slotChord.modifiers.symbols
         return String(
@@ -961,74 +1158,6 @@ struct BehaviourPane: View {
 
 // MARK: - System Dock
 
-struct SystemDockPane: View {
-    @Bindable var store: SettingsStore
-    weak var actions: (any PreferencesActions)?
-    @State private var displayCount = NSScreen.screens.count
-    @State private var accessibility = PermissionsService.accessibilityStatus
-
-    private var settings: Settings { store.settings }
-
-    private var reservationLimitation: DockReservationPolicy.Limitation? {
-        DockReservationPolicy.limitation(
-            screenMode: settings.screenMode, displayCount: displayCount,
-            thickness: settings.totalThickness, barMayHide: settings.autohide)
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Hide the system Dock while DockHarbor runs", isOn: $store.settings.suppressSystemDock)
-                Toggle("Keep windows clear of the bar", isOn: $store.settings.keepWindowsClearOfBar)
-                    .help("Automatically keeps standard windows from overlapping visible bars across every physical and virtual display.")
-                if settings.keepWindowsClearOfBar, accessibility != .granted {
-                    PermissionPrompt(message: String(
-                        localized: "Keeping windows clear of the bar needs Accessibility.",
-                        comment: "Why keeping windows clear of the bar needs a permission that isn't granted")
-                    ) {
-                        actions?.requestAccessibility()
-                        accessibility = PermissionsService.accessibilityStatus
-                    }
-                }
-                Toggle("Reserve screen space for the bar", isOn: $store.settings.reserveScreenSpace)
-                    .disabled(!settings.suppressSystemDock)
-                    .help(settings.suppressSystemDock
-                        ? "Maximised windows stop short of the bar."
-                        : "Only applies while the system Dock is hidden.")
-                if settings.suppressSystemDock && settings.reserveScreenSpace {
-                    switch reservationLimitation {
-                    case .multipleDisplays:
-                        Text("With multiple displays and the bar on the main display only, DockHarbor hides the system Dock without reserving space.")
-                            .foregroundStyle(.secondary)
-                    case .thinBar:
-                        Text("This bar is too thin to reliably cover the system Dock. DockHarbor hides it without reserving space.")
-                            .foregroundStyle(.secondary)
-                    case .hiddenBar:
-                        Text("Space is not reserved while the bar auto-hides.")
-                            .foregroundStyle(.secondary)
-                    case nil:
-                        EmptyView()
-                    }
-                }
-                Button("Restore the System Dock Now") { actions?.restoreSystemDock() }
-            } footer: {
-                FooterText(String(
-                    localized: "Your Dock settings are backed up and restored when DockHarbor quits, including after a crash. Keeping windows clear works across all physical displays and Splits virtual screens; reserving space additionally lets macOS align maximised windows on the system Dock display.",
-                    comment: "System Dock preferences footer"))
-
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            accessibility = PermissionsService.accessibilityStatus
-            displayCount = NSScreen.screens.count
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            displayCount = NSScreen.screens.count
-        }
-    }
-}
-
 // MARK: - General
 
 struct GeneralPane: View {
@@ -1047,23 +1176,28 @@ struct GeneralPane: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show the menu bar icon", isOn: $store.settings.showStatusItem)
-                    .disabled(!settings.showAppsMenu)
-                Toggle("Launch DockHarbor at login", isOn: Binding(
-                    get: { launchAtLogin },
-                    set: { launchAtLogin = $0; actions?.setLaunchAtLogin($0) }
-                ))
+                Toggle(
+                    "Launch DockHarbor at login",
+                    isOn: Binding(
+                        get: { launchAtLogin },
+                        set: {
+                            launchAtLogin = $0
+                            actions?.setLaunchAtLogin($0)
+                        }
+                    ))
             } footer: {
                 FooterText(
-                    settings.showAppsMenu ? statusItemNote : PreferencesCopy.lastRoute,
                     LoginItemService.requiresApproval ? loginApprovalNote : nil)
             }
 
             Section {
-                Picker("Updates", selection: Binding(
-                    get: { updates.policy },
-                    set: { updates.setPolicy($0) }
-                )) {
+                Picker(
+                    "Updates",
+                    selection: Binding(
+                        get: { updates.policy },
+                        set: { updates.setPolicy($0) }
+                    )
+                ) {
                     ForEach(UpdatePolicy.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .disabled(!updates.isAvailable)
@@ -1089,27 +1223,59 @@ struct GeneralPane: View {
                 }
             }
 
+            Section("System Dock") {
+                Toggle("Hide the system Dock while DockHarbor runs", isOn: $store.settings.suppressSystemDock)
+                Button("Restore the System Dock Now") { actions?.restoreSystemDock() }
+            }
+
+            Section {
+                DisclosureGroup(String(localized: "Advanced Configuration")) {
+                    Button("Custom Icons Folder…") { actions?.revealIconOverrides() }
+                    Button("Edit Badge Sources…") { actions?.revealBadgeConfiguration() }
+                        .disabled(!settings.showBadges)
+                    Button("Edit Progress Sources…") { actions?.revealProgressConfiguration() }
+                        .disabled(!settings.showProgress)
+                }
+            } footer: {
+                FooterText(iconNote, advancedSourcesNote)
+            }
+
             Section("Permissions") {
                 permissionRow(
-                    "Control Finder", "Needed only to empty the Trash.",
+                    String(localized: "Control Finder"), String(localized: "Needed only to empty the Trash."),
                     automation, PermissionsService.openAutomationSettings)
                 permissionRow(
-                    "Accessibility", "Needed only to list an app's windows.",
+                    String(localized: "Accessibility"),
+                    String(
+                        localized:
+                            "Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights."
+                    ),
                     accessibility, { actions?.requestAccessibility() })
                 permissionRow(
-                    "Screen Recording", "Needed only to preview a window on hover.",
-                    screenRecording, {
+                    String(localized: "Screen Recording"),
+                    String(localized: "Needed only to preview a window on hover."),
+                    screenRecording,
+                    {
                         // The system prompt appears once and never again; after that only the
                         // settings pane can change the answer, so open it either way.
                         PermissionsService.requestScreenRecording()
                         PermissionsService.openScreenRecordingSettings()
                     })
                 permissionRow(
-                    "Full Disk Access", "Needed only for full recent-document lists and an exact Trash count.",
+                    String(localized: "Full Disk Access"),
+                    String(localized: "Needed only for full recent-document lists and an exact Trash count."),
                     fullDiskAccess, PermissionsService.openFullDiskAccessSettings)
             }
 
             Section {
+                LabeledContent("Configuration Folder") {
+                    Button {
+                        NSWorkspace.shared.open(Persistence.shared.directory)
+                    } label: {
+                        Text(Persistence.shared.directory.path).lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(Persistence.shared.directory.path)
+                }
                 HStack(spacing: 8) {
                     Button("Export Settings…") { actions?.exportSettings() }
                     Button("Import Settings…") { actions?.importSettings() }
@@ -1122,9 +1288,10 @@ struct GeneralPane: View {
                     Spacer()
                 }
             } header: {
-                Text("Transfer and Reset")
-            } footer: {
-                FooterText(settingsFileNote)
+                HStack {
+                    Text("Transfer and Reset")
+                    FooterText(settingsFileNote).helpOnly()
+                }
             }
         }
         .formStyle(.grouped)
@@ -1141,7 +1308,10 @@ struct GeneralPane: View {
             HStack(spacing: 8) {
                 Text(status.summary).foregroundStyle(status == .granted ? .secondary : .primary)
                 if status != .granted {
-                    Button("Grant…") { open(); refreshStatuses() }
+                    Button("Grant…") {
+                        open()
+                        refreshStatuses()
+                    }
                 }
             }
         } label: {
@@ -1152,12 +1322,21 @@ struct GeneralPane: View {
         }
     }
 
-    private let statusItemNote = String(
+    private let iconNote = String(
         localized: """
-            Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens \
-            this window, so you can bring the icon back.
+            Drop an image named after an app's bundle identifier — com.apple.Safari.png — to replace \
+            its icon on the bar; “trash” and “apps-menu” name the other two. The folder opens with a \
+            note explaining it, and changes show up straight away. Pinned folders and files are not \
+            listed there because a path is not a filename: set those in Finder with Get Info, and the \
+            bar draws whatever Finder reports.
+
+            To rename a cell, right-click it and choose Rename.
             """,
-        comment: "Footer under the Show the menu bar icon toggle")
+        comment: "Footer under the custom icons button")
+
+    private let advancedSourcesNote = String(
+        localized: "Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder.",
+        comment: "Footer under Advanced Configuration explaining badge and progress source files")
 
     private let loginApprovalNote = String(
         localized: "Approve DockHarbor under System Settings ▸ General ▸ Login Items.",
@@ -1167,7 +1346,9 @@ struct GeneralPane: View {
         updates.waitingVersion.map {
             String(
                 localized: "DockHarbor \($0) is available.",
-                comment: "Footer under the update settings: a found update is waiting. The argument is its version")
+                comment:
+                    "Footer under the update settings: a found update is waiting. The argument is its version"
+            )
         }
     }
 
@@ -1189,7 +1370,7 @@ struct GeneralPane: View {
     private let settingsFileNote = String(
         localized: """
             Export saves your settings as one file, to keep or to take to another Mac, and Import reads \
-            one back. Neither importing nor restoring defaults changes the System Dock tab, or anything \
+            one back. Neither importing nor restoring defaults changes the system Dock settings, or anything \
             kept in a file of its own: pinned items, names, icons, and badge and progress sources.
 
             The layout is what you have pinned, with the names and stack order you gave it. Importing \
@@ -1222,5 +1403,54 @@ private struct PermissionPrompt: View {
             Spacer()
             Button("Grant…", action: grant)
         }
+    }
+}
+
+struct LauncherPreferencesPane: View {
+    @ObservedObject var launcher: LauncherPanelController
+    var windowProvider: () -> NSWindow? = { nil }
+
+    private var targetWindow: NSWindow? {
+        windowProvider() ?? NSApp.keyWindow ?? NSApp.mainWindow
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(
+                    "Center Launcher",
+                    isOn: Binding(
+                        get: { launcher.centerPanel },
+                        set: { launcher.setCentered($0) }
+                    ))
+            }
+            Section {
+                ForEach(launcher.extraScanPaths, id: \.self) { path in
+                    HStack {
+                        Text(path).lineLimit(1).truncationMode(.middle).help(path)
+                        Spacer()
+                        Button("Remove Scan Folder") {
+                            launcher.removeScanFolder(path, parent: targetWindow)
+                        }
+                    }
+                }
+                Button("Add Application Scan Folder") {
+                    launcher.addScanFolder(parent: targetWindow)
+                }
+            } header: {
+                Text("Application Scan Folders")
+            }
+            Section {
+                Button("Export Desktop Layout") {
+                    launcher.exportDesktop(parent: targetWindow)
+                }
+                Button("Import Desktop Layout") {
+                    launcher.importDesktop(parent: targetWindow)
+                }
+            } header: {
+                Text("Launcher Desktop")
+            }
+        }
+        .formStyle(.grouped)
     }
 }

@@ -130,3 +130,34 @@ import Testing
     let merged = BadgeService.merged(dock: [:], commands: ["trash": 12])
     #expect(merged == ["trash": 12])
 }
+
+@MainActor
+@Test func badgeServiceDoesNotPollWhenIdleAndWakesOnConfigChange() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("dockharbor-badge-idle-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let persistence = Persistence(directory: directory)
+    persistence.seedBadgeConfigurationIfMissing()
+    let service = BadgeService(persistence: persistence)
+    defer { service.stop() }
+
+    // Seeded config has zero enabled sources, so no periodic poll timer should be active.
+    #expect(!service.isPolling)
+
+    // Writing an enabled source to badges.json wakes the directory/file watcher and starts polling.
+    try #"{"sources":[{"bundleID":"com.example.mail","command":"echo 7","interval":30}]}"#
+        .write(to: persistence.badgesURL, atomically: true, encoding: .utf8)
+
+    let deadline = Date().addingTimeInterval(8)
+    while service.commandCounts["com.example.mail"] != 7, Date() < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(service.isPolling)
+    #expect(service.commandCounts["com.example.mail"] == 7)
+
+    // Disabling badges stops the periodic timer immediately.
+    service.isEnabled = false
+    #expect(!service.isPolling)
+}

@@ -85,6 +85,56 @@ enum BarLayoutSolver {
     }
 }
 
+/// Collapse only repeated window buttons whose labels would be lost under the real row solver.
+/// The original task strip remains intact for reordering, shortcuts and wider displays.
+enum WindowTaskGrouping {
+    static func fit(
+        _ original: [DockItem], available: CGFloat, rows: Int, labelExtra: CGFloat,
+        minimum: (DockItem) -> CGFloat, desired: (DockItem) -> CGFloat
+    ) -> [DockItem] {
+        var items = original
+        while true {
+            let minimums = items.map(minimum)
+            let ceilings = items.map(desired)
+            let ranges = BarLayoutSolver.rows(minimums: minimums, desired: ceilings, rows: rows)
+            var clipped: Set<pid_t> = []
+            for range in ranges {
+                let lengths = BarLayoutSolver.lengths(
+                    minimums: Array(minimums[range]), desired: Array(ceilings[range]), available: available)
+                for (index, length) in zip(range, lengths) {
+                    guard items[index].isWindow, let pid = items[index].pid else { continue }
+                    if length < minimums[index] + labelExtra { clipped.insert(pid) }
+                }
+            }
+            let groups = Dictionary(grouping: items.filter { $0.isWindow && $0.pid != nil }, by: { $0.pid! })
+            // Prefer the group freeing the most space, with a stable visual-order tiebreaker.
+            let candidate = items.compactMap { $0.isWindow ? $0.pid : nil }
+                .filter { clipped.contains($0) && groups[$0, default: []].count > 1 }
+                .reduce(nil as pid_t?) { best, pid in
+                    guard let best else { return pid }
+                    return groups[pid, default: []].count > groups[best, default: []].count ? pid : best
+                }
+            guard let pid = candidate, let group = groups[pid], let first = group.first,
+                  case .window(let ref, _) = first.kind else { return items }
+            var combined = first
+            combined.kind = .app(ref)
+            combined.groupedWindows = group.compactMap(\.windowReference)
+            combined.windowCount = combined.groupedWindows.count
+            combined.isFrontmost = group.contains(where: \.isFrontmost)
+            combined.focusedWindow = combined.groupedWindows.firstIndex(where: \.isFocused)
+            combined.isFullScreen = group.contains(where: \.isFullScreen)
+            combined.displays = group.reduce(into: Set<CGDirectDisplayID>()) { $0.formUnion($1.displays) }
+            var inserted = false
+            items = items.compactMap { item in
+                guard item.isWindow && item.pid == pid else { return item }
+                guard !inserted else { return nil }
+                inserted = true
+                return combined
+            }
+        }
+    }
+}
+
 /// Works out where the bar's window sits on a screen.
 ///
 /// Pulled out of the window controller and made pure because it is fiddly in exactly the way that

@@ -95,3 +95,68 @@ private func cycle(_ keys: [CycleKey], from focused: Int) -> Int {
     #expect(toggleCalls == 1)
     #expect(raiseCalls == 0)
 }
+
+/// In grouped mode, pressing a frontmost multi-window app cell must fall through to window cycling
+/// rather than minimising its focused window via `toggleWindow`; a single-window app still toggles.
+@MainActor
+@Test func groupedFrontmostMultiWindowAppPressCyclesInsteadOfMinimising() {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("dockharbor-group-press-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    var settings = Settings()
+    settings.separateWindows = false
+    let persistence = Persistence(directory: dir)
+    let running = RunningAppsService()
+    defer { running.stop() }
+    let model = DockModel(persistence: persistence, running: running, settings: settings)
+    model.hasWindowInformation = { true }
+
+    var toggled: [DockHarbor.WindowRef] = []
+    var cycled: [(pid_t, Int)] = []
+    model.toggleWindow = { ref in toggled.append(ref); return true }
+    model.cycleWindows = { pid, offset in cycled.append((pid, offset)); return true }
+
+    if let active = running.apps.first(where: { $0.isActive && $0.bundleIdentifier != nil && $0.bundleURL != nil }),
+       let bundleID = active.bundleIdentifier,
+       let url = active.bundleURL {
+        let pid = active.processIdentifier
+        let ref = AppRef(bundleID: bundleID, url: url, name: active.localizedName ?? "App")
+        let win1 = WindowRef(pid: pid, title: "One", isMinimized: false, isFocused: true, stableID: 1)
+        let win2 = WindowRef(pid: pid, title: "Two", isMinimized: false, isFocused: false, stableID: 2)
+
+        model.setWindows([pid: [win1, win2]])
+        let grouped = DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, pid: pid, instance: pid)
+        model.press(grouped)
+        #expect(toggled.isEmpty)
+        #expect(cycled.count == 1)
+        #expect(cycled[0].0 == pid)
+        #expect(cycled[0].1 == 1)
+
+        toggled.removeAll()
+        cycled.removeAll()
+        model.setWindows([pid: [win1]])
+        model.press(grouped)
+        #expect(toggled == [win1])
+        #expect(cycled.isEmpty)
+    } else {
+        // Fallback when no regular app is frontmost: still verify multi-window skips toggleWindow
+        // while single-window routes through toggleWindow.
+        let pid: pid_t = 999_998
+        let ref = AppRef(
+            bundleID: "com.example.multi",
+            url: URL(fileURLWithPath: "/nonexistent/Multi.app"),
+            name: "Multi")
+        let win1 = WindowRef(pid: pid, title: "One", isMinimized: false, isFocused: true, stableID: 1)
+        let win2 = WindowRef(pid: pid, title: "Two", isMinimized: false, isFocused: false, stableID: 2)
+        let grouped = DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, pid: pid)
+
+        model.setWindows([pid: [win1, win2]])
+        model.press(grouped)
+        #expect(toggled.isEmpty)
+
+        model.setWindows([pid: [win1]])
+        model.press(grouped)
+        #expect(toggled == [win1])
+    }
+}

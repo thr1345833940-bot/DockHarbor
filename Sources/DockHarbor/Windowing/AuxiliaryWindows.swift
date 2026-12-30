@@ -9,16 +9,19 @@ import SwiftUI
 final class PreferencesWindowController {
     private var window: NSWindow?
 
-    func show(store: SettingsStore, actions: any PreferencesActions, updates: UpdateService) {
+    func show(store: SettingsStore, actions: any PreferencesActions, updates: UpdateService,
+              launcher: LauncherPanelController) {
         if window == nil {
-            let tabs = PreferencesTabController(store: store, actions: actions, updates: updates)
-            let window = NSWindow(contentViewController: tabs)
-            // The tab controller renames the window after the selected pane, the way every
-            // first-party settings window does, so no title is set here.
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            // Turns the tab controller's toolbar into the tall centred icon-over-label strip in the
-            // title bar rather than an ordinary toolbar row.
-            window.toolbarStyle = .preference
+            let tabs = PreferencesTabController(
+                store: store,
+                actions: actions,
+                updates: updates,
+                launcher: launcher,
+                windowProvider: { [weak self] in self?.window })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.title = String(localized: "Settings")
+            window.setContentSize(NSSize(width: 700, height: 560))
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window

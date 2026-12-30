@@ -53,13 +53,27 @@ final class DockModel {
 
     /// Supplied by the app delegate; steps that many windows on (or back, when negative) and
     /// returns true when it actually moved to another window.
+    var onActivationIntent: (() -> Void)?
     var cycleWindows: ((pid_t, Int) -> Bool)?
     var raiseWindow: ((WindowRef) -> Bool)?
     var toggleWindow: ((WindowRef) -> Bool)?
     var closeWindow: ((WindowRef) -> Bool)?
+    struct AppActivationSnapshot: Equatable {
+        var pid: pid_t
+        var isActive: Bool
+        var isHidden: Bool = false
+        var isTerminated: Bool = false
+    }
+
     /// Whether the window lists mean anything. Without Accessibility every app reports zero
     /// windows, which must not be mistaken for "this app has nothing open".
     var hasWindowInformation: (() -> Bool)?
+    /// Testability seams (nil in production) so interaction matrices can run deterministically
+    /// without touching live desktop apps.
+    var appStateOverride: ((AppRef, pid_t?) -> AppActivationSnapshot?)?
+    var openURLOverride: ((URL) -> Void)?
+    var unhideOverride: ((pid_t) -> Void)?
+    var activateFallbackOverride: ((pid_t) -> Void)?
 
     /// Bundle ID reserved for badging the Trash from `badges.json`.
     static let trashBadgeKey = "trash"
@@ -336,7 +350,7 @@ final class DockModel {
         // — and this one without Accessibility — fall through the filter unchanged.
         item.displays = Set(windows.compactMap(\.display))
         // The focused window is the one the user would name if asked what the app is showing.
-        item.windowTitle = (windows.first(where: \.isFocused) ?? windows.first)?.title
+        item.windowTitle = (windows.first(where: \.isFocused) ?? windows.first)?.displayTitle
         // `windows` is already in title order, which is the order a click cycles through, so the
         // dash that lights up is the one the next click moves away from.
         item.focusedWindow = item.isFrontmost ? windows.firstIndex(where: \.isFocused) : nil
@@ -372,7 +386,10 @@ final class DockModel {
     /// Only in full-width labelled mode: anywhere else there is no room for a title, and a row of
     /// identical icons would say nothing about which window is which.
     private func expand(_ item: DockItem) -> [DockItem] {
-        guard settings.splitsWindows,
+        let needsWindowButtons = settings.splitsWindows || settings.displayOverrides.keys.contains {
+            settings.effectiveSettings(for: $0).splitsWindows
+        }
+        guard needsWindowButtons,
               case .app(let ref) = item.kind,
               item.isRunning,
               let pid = item.pid
@@ -689,27 +706,38 @@ final class DockModel {
         press(addressable[index])
     }
 
-    /// A normal bar press switches between raising and minimising the target window.
-    /// Grouped app cells use the focused window, or their sole window when there is only one.
+    /// A normal bar press switches between raising and minimising a window button or single-window
+    /// app cell. Grouped multi-window app cells fall through to `activate(_:)` so clicking the
+    /// frontmost app cycles through its windows instead of minimising the focused one.
     func press(_ item: DockItem) {
+        onActivationIntent?()
         if case .window(let ref, let window) = item.kind {
-            // `toggleWindow` already resolves and raises/minimises the target window. If it fails
-            // (stale title or timed-out app), fall back directly to activating the app instead of
-            // calling `activate(item)` which would repeat the exact same AX window resolution.
             if window.isReachable && toggleWindow?(window) == true { return }
-            activateApp(ref, instance: item.instance)
+            if let override = appStateOverride {
+                if let snap = override(ref, item.instance ?? window.pid), !snap.isTerminated {
+                    if snap.isHidden { unhideOverride?(snap.pid) }
+                    open(ref.url)
+                }
+                return
+            }
+            if let app = runningApp(ref, instance: item.instance ?? window.pid), !app.isTerminated {
+                if app.isHidden { app.unhide() }
+                bringForward(ref, copy: item.instance == nil ? nil : app)
+            }
             return
         }
         if item.isApp, let pid = item.pid {
             let windows = windowsByPID[pid] ?? []
-            let target = windows.count == 1 ? windows.first
-                : (item.isFrontmost ? windows.first(where: \.isFocused) : nil)
-            if let target, target.isReachable, toggleWindow?(target) == true { return }
+            if windows.count == 1, let target = windows.first,
+               target.isReachable, toggleWindow?(target) == true {
+                return
+            }
         }
         activate(item)
     }
 
     func activate(_ item: DockItem) {
+        onActivationIntent?()
         switch item.kind {
         case .app(let ref):
             activateApp(ref, instance: item.instance)
@@ -718,13 +746,17 @@ final class DockModel {
         case .volume(let volume):
             NSWorkspace.shared.open(volume.url)
         case .window(let ref, let window):
-            // An unreachable window has no element to raise — activating its app is all macOS
-            // offers, and is what the Dock's own icon does. Otherwise the window is re-found by
-            // title at click time, and a title that has moved on since the button was drawn finds
-            // nothing: falling back to the app is the difference between a stale button and a dead
-            // one.
-            if !window.isReachable || raiseWindow?(window) != true {
-                activateApp(ref, instance: item.instance)
+            if window.isReachable, raiseWindow?(window) == true { return }
+            if let override = appStateOverride {
+                if let snap = override(ref, item.instance ?? window.pid), !snap.isTerminated {
+                    if snap.isHidden { unhideOverride?(snap.pid) }
+                    open(ref.url)
+                }
+                return
+            }
+            if let app = runningApp(ref, instance: item.instance ?? window.pid), !app.isTerminated {
+                if app.isHidden { app.unhide() }
+                bringForward(ref, copy: item.instance == nil ? nil : app)
             }
         case .trash:
             NSWorkspace.shared.open(Trash.url)
@@ -740,6 +772,7 @@ final class DockModel {
     /// A deliberate choice from the Hidden Apps menu always restores the app, even if AppKit still
     /// reports the just-unhidden process as active for a short time.
     func bringHiddenAppForward(_ item: DockItem) {
+        onActivationIntent?()
         guard case .app(let ref) = item.kind else { return }
         let app = runningApp(ref, instance: item.instance)
         if app?.isHidden == true { app?.unhide() }
@@ -753,6 +786,7 @@ final class DockModel {
     /// reopen event that gives one with nothing open a window to drop into; a window button raises
     /// its window and a folder opens in Finder, which is what a click on those does anyway.
     func springOpen(_ item: DockItem) {
+        onActivationIntent?()
         guard item.springsOpen else { return }
         guard case .app(let ref) = item.kind else {
             activate(item)
@@ -770,6 +804,7 @@ final class DockModel {
     /// were looking at before you ever saw it. A window button does the same for its app, starting
     /// from its own window.
     func stepWindows(_ item: DockItem, by step: Int) {
+        onActivationIntent?()
         guard step != 0, let app = runningApp(for: item) else { return }
         if app.isHidden { app.unhide() }
         guard app.isActive else {
@@ -795,6 +830,29 @@ final class DockModel {
     }
 
     private func activateApp(_ ref: AppRef, instance: pid_t? = nil) {
+        if let override = appStateOverride {
+            let snap = override(ref, instance)
+            if snap?.isHidden == true, let pid = snap?.pid { unhideOverride?(pid) }
+            let visible: Int? = snap.flatMap { current in
+                guard hasWindowInformation?() == true else { return nil }
+                return (windowsByPID[current.pid] ?? []).count { !$0.isMinimized }
+            }
+            let decision = ActivationPolicy.decide(
+                isRunning: snap != nil && snap?.isTerminated == false,
+                isActive: snap?.isActive ?? false,
+                visibleWindows: visible)
+            switch decision {
+            case .launch, .reopen:
+                open(ref.url)
+            case .cycleOrHide:
+                guard let snap else { return }
+                if cycleWindows?(snap.pid, 1) != true {
+                    activateFallbackOverride?(snap.pid)
+                }
+            }
+            return
+        }
+
         let app = runningApp(ref, instance: instance)
         if app?.isHidden == true { app?.unhide() }
 
@@ -827,7 +885,13 @@ final class DockModel {
     /// so a second copy can only be reached through its process — at the cost of the reopen event,
     /// which is the one thing `open` carries that `activate` does not.
     private func bringForward(_ ref: AppRef, copy: NSRunningApplication?) {
-        if let copy { copy.activate() } else { open(ref.url) }
+        if let copy {
+            if copy.isHidden { copy.unhide() }
+            NSApplication.shared.yieldActivation(to: copy)
+            copy.activate()
+        } else {
+            open(ref.url)
+        }
     }
 
     /// Launch, or bring forward and reopen.
@@ -837,10 +901,14 @@ final class DockModel {
     /// gives a windowless app a window back, and it is not subject to the cooperative-activation
     /// rules that can quietly drop an activation requested by a background agent like this one.
     private func open(_ url: URL) {
+        let url = ApplicationURL.normalised(url)
+        if let openURLOverride {
+            openURLOverride(url)
+            return
+        }
         // Last line of defence rather than the fix: a URL macOS will not launch is opened as a
         // document instead, which for a bundle means Finder — reported as success, with no error to
         // log. See `ApplicationURL`.
-        let url = ApplicationURL.normalised(url)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
@@ -869,9 +937,11 @@ final class DockModel {
     /// The owning application, whether the item is an app or one of its windows.
     private func runningApp(for item: DockItem) -> NSRunningApplication? {
         switch item.kind {
-        case .app(let ref): runningApp(ref, instance: item.instance)
-        case .window(_, let window): running.app(withPID: window.pid)
-        default: nil
+        case .app(let ref):
+            if let pid = item.pid { return running.app(withPID: pid) }
+            return runningApp(ref, instance: item.instance)
+        case .window(_, let window): return running.app(withPID: window.pid)
+        default: return nil
         }
     }
 
@@ -886,16 +956,19 @@ final class DockModel {
     }
 
     func quit(_ item: DockItem) {
+        onActivationIntent?()
         runningApp(for: item)?.terminate()
     }
 
     /// Kills the app without asking it. For one that has stopped answering, which is the case
     /// `quit` cannot help with: it asks, and an app that is not pumping its event loop never hears.
     func forceQuit(_ item: DockItem) {
+        onActivationIntent?()
         runningApp(for: item)?.forceTerminate()
     }
 
     func hide(_ item: DockItem) {
+        onActivationIntent?()
         guard let app = runningApp(for: item) else { return }
         if app.isHidden { app.unhide() } else { app.hide() }
     }
@@ -922,6 +995,7 @@ final class DockModel {
     /// request to end up looking at one thing, and clearing the screen around an app that then fails
     /// to start would leave the user with neither.
     func showOnly(_ item: DockItem) {
+        onActivationIntent?()
         guard let target = runningApp(for: item) else {
             activate(item)
             return
@@ -936,7 +1010,10 @@ final class DockModel {
         case .app(let ref):
             bringForward(ref, copy: copy)
         case .window(let ref, let window):
-            if !window.isReachable || raiseWindow?(window) != true { bringForward(ref, copy: copy) }
+            if window.isReachable {
+                guard raiseWindow?(window) == true else { return }
+            } else if window.stableID == nil { bringForward(ref, copy: copy) }
+            else { return }
         default:
             return
         }
@@ -952,6 +1029,7 @@ final class DockModel {
     /// answering, and a polite request is exactly what such an app cannot honour. Unsaved work goes
     /// with it, which is why it is behind two modifiers rather than one.
     func forceRelaunch(_ item: DockItem) {
+        onActivationIntent?()
         guard let app = runningApp(for: item),
               let url = ApplicationURL.launchable(for: app) else { return }
         let pid = app.processIdentifier
@@ -999,6 +1077,7 @@ final class DockModel {
 
     /// Closes one window, leaving the rest of its app open.
     func close(_ item: DockItem) {
+        onActivationIntent?()
         guard let window = item.windowReference else { return }
         _ = closeWindow?(window)
     }

@@ -2,6 +2,7 @@ import AppKit
 import Testing
 @testable import DockHarbor
 
+@MainActor
 private func buttons(of row: DesignMenuRow) -> [NSButton] {
     row.subviews.compactMap { $0 as? NSButton }
 }

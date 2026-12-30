@@ -46,6 +46,31 @@ final class ProgressService {
     private(set) var reports: [String: ProgressReport] = [:]
     var onChange: (() -> Void)?
 
+    /// Whether progress bars are enabled at all. Turning this off stops timers, cancels in-flight
+    /// scripts/commands, and stops watching `progress.json` so idle CPU cost is zero.
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            if isEnabled {
+                startWatching()
+                reloadConfiguration(force: true)
+                syncPolling()
+                if tracksMedia || hasCommandSources { tick() }
+            } else {
+                stopPolling()
+                stopDrawing()
+                watcher?.stop()
+                watcher = nil
+                inFlight.invalidateAll()
+                mediaInFlight.invalidateAll()
+                positions.removeAll()
+                commandFractions.removeAll()
+                lastRun.removeAll()
+                publish()
+            }
+        }
+    }
+
     /// Whether media players are asked at all. Off costs nothing and asks nobody for consent.
     var tracksMedia = false {
         didSet {
@@ -53,9 +78,15 @@ final class ProgressService {
             if !tracksMedia {
                 mediaInFlight.invalidateAll()
                 positions.removeAll()
-                lastRun.removeAll()
+                lastRun = lastRun.filter { MediaPlayer.known(bundleID: $0.key) == nil }
+                syncDrawing()
             }
-            tick()
+            syncPolling()
+            if isEnabled && (tracksMedia || hasCommandSources) {
+                tick()
+            } else {
+                publish()
+            }
         }
     }
 
@@ -74,7 +105,7 @@ final class ProgressService {
 
     private let persistence: Persistence
     private var configuration = ProgressConfiguration()
-    private var configurationStamp: Double?
+    private var configurationStamp: ConfigFileStamp?
     private var positions: [String: MediaPosition] = [:]
     private var commandFractions: [String: Double] = [:]
     private var lastRun: [String: Date] = [:]
@@ -82,9 +113,10 @@ final class ProgressService {
     private var mediaInFlight = RequestTokens()
     private var pollTimer: Poll?
     private var drawTimer: Poll?
+    private var watcher: ConfigFileWatcher?
 
-    /// How often sources are asked. Individual commands have their own, longer, periods; the media
-    /// players are asked on every tick.
+    /// How often sources are asked when media tracking or command sources are active. Individual
+    /// commands have their own, longer, periods; the media players are asked on every tick.
     private static let pollInterval: TimeInterval = 4
     /// How often the extrapolated media position is turned back into a bar. A three-minute track
     /// moves 0.5% a second, which on a 27pt cell is a sixth of a point — so this is about keeping
@@ -97,19 +129,20 @@ final class ProgressService {
     /// Below this a redraw changes no pixel anyone can see.
     private static let meaningfulChange = 0.004
 
+    var isPolling: Bool { pollTimer != nil }
+
     init(persistence: Persistence) {
         self.persistence = persistence
         reloadConfiguration(force: true)
-
-        pollTimer = Poll(every: ProgressService.pollInterval, tolerance: 1) { [weak self] in
-            self?.tick()
-        }
-        tick()
+        startWatching()
+        syncPolling()
+        if isEnabled && (tracksMedia || hasCommandSources) { tick() }
     }
 
     func stop() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+        stopPolling()
+        watcher?.stop()
+        watcher = nil
         inFlight.invalidateAll()
         mediaInFlight.invalidateAll()
         stopDrawing()
@@ -117,18 +150,44 @@ final class ProgressService {
 
     var hasCommandSources: Bool { configuration.sources.contains(where: \.isEnabled) }
 
+    private func startWatching() {
+        guard watcher == nil else { return }
+        watcher = ConfigFileWatcher(
+            directory: persistence.directory,
+            fileURL: persistence.progressURL
+        ) { [weak self] in
+            self?.reloadConfiguration()
+        }
+    }
+
+    private func syncPolling() {
+        let wantsPoll = isEnabled && (tracksMedia || hasCommandSources)
+        if wantsPoll, pollTimer == nil {
+            pollTimer = Poll(every: ProgressService.pollInterval, tolerance: 1) { [weak self] in
+                self?.tick()
+            }
+        } else if !wantsPoll {
+            stopPolling()
+        }
+    }
+
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
     // MARK: - Configuration
 
     func reloadConfiguration(force: Bool = false) {
-        var info = stat()
-        let stamp: Double? = stat(persistence.progressURL.path, &info) == 0
-            ? Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-            : nil
+        let stamp = ConfigFileStamp.read(at: persistence.progressURL.path)
         guard force || stamp != configurationStamp else { return }
         configurationStamp = stamp
 
         let next = persistence.loadProgressConfiguration()
-        guard next != configuration else { return }
+        guard next != configuration else {
+            syncPolling()
+            return
+        }
         let previous = configuration.sources.filter(\.isEnabled)
         let current = next.sources.filter(\.isEnabled)
         for source in previous where !current.contains(source) {
@@ -141,12 +200,17 @@ final class ProgressService {
         let known = Set(next.sources.filter(\.isEnabled).map(\.bundleID))
         commandFractions = commandFractions.filter { known.contains($0.key) }
         lastRun = lastRun.filter { known.contains($0.key) || MediaPlayer.known(bundleID: $0.key) != nil }
+        syncPolling()
         publish()
+        if isEnabled && hasCommandSources && !force {
+            tick()
+        }
     }
 
     // MARK: - Sampling
 
     private func tick() {
+        guard isEnabled else { return }
         reloadConfiguration()
         sampleMedia()
         runCommands()
@@ -300,23 +364,6 @@ final class ProgressService {
     nonisolated private static func run(
         _ executable: String, _ arguments: [String], timeout: TimeInterval
     ) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-
-        do { try process.run() } catch { return nil }
-
-        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        watchdog.cancel()
-
-        guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        SubprocessRunner.run(executable, arguments, timeout: timeout)
     }
 }

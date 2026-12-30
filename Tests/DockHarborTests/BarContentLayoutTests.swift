@@ -723,7 +723,7 @@ private func strip(_ items: [DockItem], settings: Settings, width: CGFloat) -> (
     settings.showTrash = false
 
     let url = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-    var plain = DockItem(kind: .app(AppRef(bundleID: "test.mail", url: url, name: "Mail")),
+    let plain = DockItem(kind: .app(AppRef(bundleID: "test.mail", url: url, name: "Mail")),
                          isPinned: true, isRunning: true)
     var badged = plain
     badged.badge = 128

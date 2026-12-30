@@ -18,10 +18,17 @@ final class LauncherLayoutStore {
         }
     }
 
-    func save(_ next: LauncherLayout) throws {
+    func save(_ proposed: LauncherLayout, backingUpCurrent: Bool = false) throws {
+        var next = proposed
+        next.normalizeGridCoordinates()
         guard next.isValid else { throw CocoaError(.fileReadCorruptFile) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Persistence.encode(next).write(to: url, options: .atomic)
+        let encoded = try Persistence.encode(next)
+        if backingUpCurrent && FileManager.default.fileExists(atPath: url.path) {
+            let backup = url.appendingPathExtension("before-import-\(UUID().uuidString)")
+            try FileManager.default.copyItem(at: url, to: backup)
+        }
+        try encoded.write(to: url, options: .atomic)
         layout = next
     }
 

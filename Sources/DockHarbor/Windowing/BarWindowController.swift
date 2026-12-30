@@ -11,7 +11,8 @@ final class BarWindowController {
 
     private let trigger = EdgeTriggerWindow()
     private var isRevealed = true
-    private var shownFrame: NSRect = .zero
+    private(set) var shownFrame: NSRect = .zero
+    private var coveringParkedDock = false
     private var hiddenFrame: NSRect = .zero
     private var isFullScreen = false
     private var lastUpdateSignature: UpdateSignature?
@@ -83,6 +84,7 @@ final class BarWindowController {
         self.settings = settings
         self.screen = screen
         self.isFullScreen = isFullScreen
+        updatePanelLevel()
         // Coming out of an auto-hidden full-screen space should not leave the bar stranded off-screen.
         if autohideWas && !effectiveAutohide { isRevealed = true }
 
@@ -98,7 +100,10 @@ final class BarWindowController {
             items: items,
             settings: settings,
             thickness: settings.rowThickness,
-            scale: screen.backingScaleFactor
+            scale: screen.backingScaleFactor,
+            availableLength: settings.edge.isVertical
+                ? screen.frame.height - ScreenMetrics.menuBarInset(for: screen)
+                : screen.frame.width - (settings.spanMode == .hugContents ? 24 : 0)
         )
         let geometryChanged = previousSignature == nil
             || layoutChanged
@@ -163,9 +168,23 @@ final class BarWindowController {
         }
     }
 
-    /// Reorder only panels that are actually showing. Hidden panels must stay hidden.
+    func setCoveringParkedDock(_ covering: Bool) {
+        guard covering != coveringParkedDock else { return }
+        coveringParkedDock = covering
+        updatePanelLevel()
+    }
+
+    private func updatePanelLevel() {
+        let desired = BarPanel.level(coveringParkedDock: coveringParkedDock, isFullScreen: isFullScreen)
+        if panel.level != desired {
+            panel.level = desired
+        }
+    }
+
+    /// Reorder only panels that are actually showing. Hidden panels must stay hidden, and full-screen
+    /// spaces stay at `.floating` so IME candidate windows and overlays remain above the bar.
     func reassertWindowOrder() {
-        guard panel.isVisible, !isSuppressedByFullScreen, !effectiveAutohide || isRevealed else { return }
+        guard coveringParkedDock, !isFullScreen, panel.isVisible, !isSuppressedByFullScreen, !effectiveAutohide || isRevealed else { return }
         panel.orderFrontRegardless()
     }
 

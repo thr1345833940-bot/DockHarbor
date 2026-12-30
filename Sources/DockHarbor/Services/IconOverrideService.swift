@@ -17,6 +17,7 @@ final class IconOverrideService {
     /// Override key → the file to draw. Empty when the folder is empty or missing.
     private(set) var files: [String: URL] = [:]
     var onChange: (() -> Void)?
+    private var modificationDates: [String: Date] = [:]
 
     private let directory: URL
     private var source: DispatchSourceFileSystemObject?
@@ -117,8 +118,12 @@ final class IconOverrideService {
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         let next = IconOverrideService.map(entries)
-        guard next != files else { return }
+        let dates = next.compactMapValues {
+            (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        guard next != files || dates != modificationDates else { return }
         files = next
+        modificationDates = dates
         onChange?()
     }
 

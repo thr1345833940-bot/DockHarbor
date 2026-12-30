@@ -1,5 +1,9 @@
 import AppKit
 import ApplicationServices
+import os
+
+private let clearanceLog = Logger(
+    subsystem: "io.github.thr1345833940-bot.DockHarbor", category: "WindowClearance")
 
 /// Keeps ordinary application windows clear of persistently visible DockHarbor bars across every
 /// display — including secondary monitors and Splits virtual screens where macOS's single system
@@ -12,6 +16,7 @@ final class WindowClearanceService {
     var isEnabled = true {
         didSet {
             guard isEnabled != oldValue else { return }
+            invalidateActiveWork()
             syncPoll()
             if isEnabled { scheduleFullSweep() }
         }
@@ -20,13 +25,15 @@ final class WindowClearanceService {
     var obstacles: [CGDirectDisplayID: DisplayBarObstacle] = [:] {
         didSet {
             guard obstacles != oldValue else { return }
-            let nextGeneration = obstacleGeneration &+ 1
-            obstacleGeneration = nextGeneration
+            invalidateActiveWork()
             worker.resetBackoff()
             syncPoll()
             if isEnabled && !obstacles.isEmpty { scheduleFullSweep() }
         }
     }
+
+    var eligiblePIDs: () -> Set<pid_t> = { [] }
+    private var stopped = false
 
     private var pendingPIDs: Set<pid_t> = []
     private var pendingFullSweep = false
@@ -39,23 +46,31 @@ final class WindowClearanceService {
 
     private static let debounce: TimeInterval = 0.12
     private static let dragRetryDelay: TimeInterval = 0.16
+    private static let settleRecheckDelay: TimeInterval = 0.35
     /// Periodic safety net for apps (e.g. some Electron builds) that omit move/resize AX events.
     /// Uses `CGWindowList` geometric pre-filtering off the main thread so idle sweeps do zero AX IPC.
-    private static let pollInterval: TimeInterval = 4.0
+    private static let pollInterval: TimeInterval = 1.5
 
     func noteGeometryChange(pid: pid_t) {
-        guard isEnabled, !obstacles.isEmpty, pid != WindowService.ownPID else { return }
+        guard !stopped, isEnabled, !obstacles.isEmpty, pid != WindowService.ownPID else { return }
         pendingPIDs.insert(pid)
         scheduleFlush(delay: Self.debounce)
     }
 
     func scheduleFullSweep() {
-        guard isEnabled, !obstacles.isEmpty else { return }
+        guard !stopped, isEnabled, !obstacles.isEmpty else { return }
         pendingFullSweep = true
         scheduleFlush(delay: Self.debounce)
     }
 
+    private func invalidateActiveWork() {
+        obstacleGeneration &+= 1
+        worker.setGeneration(obstacleGeneration)
+    }
+
     func stop() {
+        stopped = true
+        invalidateActiveWork()
         pendingWork?.cancel()
         pendingWork = nil
         pendingPIDs.removeAll()
@@ -65,7 +80,7 @@ final class WindowClearanceService {
     }
 
     private func syncPoll() {
-        let shouldRun = isEnabled && !obstacles.isEmpty
+        let shouldRun = !stopped && isEnabled && !obstacles.isEmpty
         if shouldRun && poll == nil {
             poll = Poll(every: Self.pollInterval, tolerance: 0.5) { [weak self] in
                 self?.scheduleFullSweep()
@@ -87,7 +102,7 @@ final class WindowClearanceService {
 
     private func flush() {
         pendingWork = nil
-        guard isEnabled, !obstacles.isEmpty, AXIsProcessTrusted() else {
+        guard !stopped, isEnabled, !obstacles.isEmpty, AXIsProcessTrusted() else {
             pendingPIDs.removeAll()
             pendingFullSweep = false
             return
@@ -105,12 +120,7 @@ final class WindowClearanceService {
         pendingPIDs.removeAll()
         pendingFullSweep = false
 
-        let eligiblePIDs = Set(
-            NSWorkspace.shared.runningApplications
-                .filter { $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated }
-                .map(\.processIdentifier)
-                .filter { $0 != WindowService.ownPID }
-        )
+        let eligiblePIDs = self.eligiblePIDs()
         guard !eligiblePIDs.isEmpty else { return }
 
         let screens: [(CGDirectDisplayID, CGRect)] = NSScreen.screens.compactMap { screen in
@@ -129,11 +139,16 @@ final class WindowClearanceService {
 
         isWorkerRunning = true
         let worker = self.worker
-        worker.run(snapshot) { [weak self] needsDragRetry in
+        worker.run(snapshot) { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isWorkerRunning = false
-                if needsDragRetry {
+                guard !self.stopped, self.isEnabled else { return }
+                guard snapshot.generation == self.obstacleGeneration else {
+                    self.scheduleFullSweep()
+                    return
+                }
+                if result.dragInterrupted {
                     if snapshot.fullSweep {
                         self.pendingFullSweep = true
                     } else {
@@ -142,6 +157,11 @@ final class WindowClearanceService {
                     self.scheduleFlush(delay: Self.dragRetryDelay)
                 } else if self.pendingFullSweep || !self.pendingPIDs.isEmpty {
                     self.scheduleFlush(delay: Self.debounce)
+                } else if !result.adjustedPIDs.isEmpty {
+                    // Re-check once after animations settle (e.g. macOS green zoom/tile or
+                    // Electron restore) so late bounce-backs are caught immediately.
+                    self.pendingPIDs.formUnion(result.adjustedPIDs)
+                    self.scheduleFlush(delay: Self.settleRecheckDelay)
                 }
             }
         }
@@ -158,6 +178,11 @@ final class WindowClearanceService {
         var generation: UInt64
     }
 
+    private struct WorkResult: Sendable {
+        var dragInterrupted: Bool = false
+        var adjustedPIDs: Set<pid_t> = []
+    }
+
     private final class Worker: @unchecked Sendable {
         private struct WindowKey: Hashable {
             var pid: pid_t
@@ -169,14 +194,27 @@ final class WindowClearanceService {
             var recordedAt: Date
         }
 
+        private let activeGeneration = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+        func setGeneration(_ generation: UInt64) {
+            activeGeneration.withLock { $0 = generation }
+        }
+
+        private func isCurrent(_ generation: UInt64) -> Bool {
+            activeGeneration.withLock { $0 == generation }
+        }
+
         private let queue = DispatchQueue(label: "com.dockharbor.window-clearance", qos: .utility)
         private var refusalBackoff: [WindowKey: RefusalRecord] = [:]
         private var slowAppBackoff: [pid_t: Date] = [:]
 
         /// Avoid thrashing windows whose minimum height/width prevents fitting inside the work area.
         private static let refusalCooldown: TimeInterval = 10.0
-        /// Back off slow/unresponsive apps on safety sweeps so one hung process never starves others.
-        private static let slowAppThreshold: TimeInterval = 0.10
+        /// Off-main-thread timeout for AX reads/writes. Window resizes in Chromium, Electron, and
+        /// WebKit apps synchronously trigger layout and can exceed the 120ms bar-scan budget.
+        private static let axTimeout: Float = 0.5
+        /// Back off unresponsive apps on safety sweeps so one hung process never starves others.
+        private static let slowAppThreshold: TimeInterval = 0.8
         private static let slowAppCooldown: TimeInterval = 15.0
 
         func resetBackoff() {
@@ -186,15 +224,15 @@ final class WindowClearanceService {
             }
         }
 
-        func run(_ request: WorkRequest, completion: @escaping @Sendable (Bool) -> Void) {
+        func run(_ request: WorkRequest, completion: @escaping @Sendable (WorkResult) -> Void) {
             queue.async { [weak self] in
-                guard let self else { completion(false); return }
-                let dragInterrupted = self.process(request)
-                completion(dragInterrupted)
+                guard let self else { completion(WorkResult()); return }
+                let result = self.process(request)
+                completion(result)
             }
         }
 
-        private func process(_ request: WorkRequest) -> Bool {
+        private func process(_ request: WorkRequest) -> WorkResult {
             let now = Date()
             refusalBackoff = refusalBackoff.filter { now.timeIntervalSince($0.value.recordedAt) < Self.refusalCooldown }
             slowAppBackoff = slowAppBackoff.filter { $0.value > now }
@@ -214,17 +252,18 @@ final class WindowClearanceService {
                 targetPIDs = request.requestedPIDs
             }
 
-            guard !targetPIDs.isEmpty else { return false }
+            guard !targetPIDs.isEmpty else { return WorkResult() }
 
             let allBounds = request.screens.map(\.1)
-            var dragInterrupted = false
+            var result = WorkResult()
 
             for pid in targetPIDs {
+                guard isCurrent(request.generation) else { break }
                 if request.fullSweep, let until = slowAppBackoff[pid], until > now {
                     continue
                 }
                 if Self.isPrimaryMouseButtonDown() {
-                    dragInterrupted = true
+                    result.dragInterrupted = true
                     break
                 }
                 let started = ProcessInfo.processInfo.systemUptime
@@ -233,17 +272,21 @@ final class WindowClearanceService {
                     screens: request.screens,
                     allBounds: allBounds,
                     obstacles: request.obstacles,
+                    generation: request.generation,
                     now: now)
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 if outcome.timedOut || elapsed > Self.slowAppThreshold {
                     slowAppBackoff[pid] = now.addingTimeInterval(Self.slowAppCooldown)
                 }
+                if outcome.adjusted {
+                    result.adjustedPIDs.insert(pid)
+                }
                 if outcome.dragInterrupted {
-                    dragInterrupted = true
+                    result.dragInterrupted = true
                     break
                 }
             }
-            return dragInterrupted
+            return result
         }
 
         private func enforce(
@@ -251,20 +294,50 @@ final class WindowClearanceService {
             screens: [(CGDirectDisplayID, CGRect)],
             allBounds: [CGRect],
             obstacles: [CGDirectDisplayID: DisplayBarObstacle],
+            generation: UInt64,
             now: Date
-        ) -> (timedOut: Bool, dragInterrupted: Bool) {
+        ) -> (timedOut: Bool, dragInterrupted: Bool, adjusted: Bool) {
             let application = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(application, WindowService.messagingTimeout)
+            AXUIElementSetMessagingTimeout(application, Self.axTimeout)
 
             var value: CFTypeRef?
             let status = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
-            if status == .cannotComplete { return (true, false) }
-            guard status == .success, let elements = value as? [AXUIElement] else {
-                return (false, false)
+            if status == .cannotComplete {
+                clearanceLog.info("pid=\(pid) AXWindows timed out / cannotComplete")
+                return (true, false, false)
+            }
+            var elements = (status == .success ? (value as? [AXUIElement]) : nil) ?? []
+            if elements.isEmpty {
+                for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+                    var found: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(application, attribute as CFString, &found) == .success,
+                       let found {
+                        let win = found as! AXUIElement
+                        if !elements.contains(where: { CFEqual($0, win) }) {
+                            elements.append(win)
+                        }
+                    }
+                }
+            }
+            guard !elements.isEmpty else {
+                if status != .success {
+                    clearanceLog.info("pid=\(pid) AXWindows failed status=\(status.rawValue)")
+                }
+                return (false, false, false)
+            }
+
+            var disabledEnhancedUI = false
+            var adjustedAny = false
+            defer {
+                if disabledEnhancedUI {
+                    AXUIElementSetAttributeValue(
+                        application, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                }
             }
 
             for element in elements {
-                AXUIElementSetMessagingTimeout(element, WindowService.messagingTimeout)
+                guard isCurrent(generation) else { break }
+                AXUIElementSetMessagingTimeout(element, Self.axTimeout)
                 guard let origin = pointAttribute(element, kAXPositionAttribute),
                       let size = sizeAttribute(element, kAXSizeAttribute)
                 else { continue }
@@ -281,10 +354,17 @@ final class WindowClearanceService {
                     continue
                 }
 
-                guard stringAttribute(element, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-                      boolAttribute(element, kAXMinimizedAttribute) != true,
-                      boolAttribute(element, "AXFullScreen") != true
-                else { continue }
+                let subrole = stringAttribute(element, kAXSubroleAttribute)
+                let minimized = boolAttribute(element, kAXMinimizedAttribute) == true
+                let fullScreen = boolAttribute(element, "AXFullScreen") == true
+                guard WindowClearance.isEligibleSubrole(subrole, size: size),
+                      !minimized,
+                      !fullScreen
+                else {
+                    clearanceLog.info(
+                        "pid=\(pid) skip intruding frame=\(NSStringFromRect(current), privacy: .public) subrole=\(subrole ?? "nil", privacy: .public) min=\(minimized) fs=\(fullScreen)")
+                    continue
+                }
 
                 let key = WindowKey(pid: pid, elementHash: CFHash(element))
                 if let prior = refusalBackoff[key], rectsClose(prior.frame, current, tolerance: 2) {
@@ -293,7 +373,11 @@ final class WindowClearanceService {
 
                 let canMove = isSettable(element, kAXPositionAttribute)
                 let canResize = isSettable(element, kAXSizeAttribute)
-                guard canMove || canResize else { continue }
+                guard canMove || canResize else {
+                    clearanceLog.info(
+                        "pid=\(pid) not settable frame=\(NSStringFromRect(current), privacy: .public)")
+                    continue
+                }
 
                 guard let target = WindowClearance.adjustedFrame(
                     window: current, obstacle: obstacle, allScreens: allBounds, canResize: canResize)
@@ -301,12 +385,23 @@ final class WindowClearanceService {
 
                 // Re-verify drag state right before mutating window geometry so background reads
                 // cannot race against a drag gesture that began mid-sweep.
+                guard isCurrent(generation) else { break }
                 if Self.isPrimaryMouseButtonDown() {
-                    return (false, true)
+                    return (false, true, adjustedAny)
                 }
 
-                apply(target: target, current: current, element: element, obstacle: obstacle,
-                      canMove: canMove, canResize: canResize)
+                // Chromium / Electron / WebKit apps often ignore or mis-apply AX size/position writes
+                // while `AXEnhancedUserInterface` is enabled. Temporarily disable it during mutation.
+                if !disabledEnhancedUI && boolAttribute(application, "AXEnhancedUserInterface") == true {
+                    if isCurrent(generation), AXUIElementSetAttributeValue(
+                        application, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) == .success {
+                        disabledEnhancedUI = true
+                    }
+                }
+
+                let (moveErr, sizeErr) = apply(
+                    target: target, current: current, element: element, obstacle: obstacle,
+                    canMove: canMove, canResize: canResize, generation: generation)
 
                 // Verify whether the app honored the change; if it stayed at the same frame (e.g. min
                 // window size larger than available space), back off temporarily.
@@ -315,12 +410,17 @@ final class WindowClearanceService {
                     let after = CGRect(origin: afterOrigin, size: afterSize)
                     if rectsClose(after, current, tolerance: 2) {
                         refusalBackoff[key] = RefusalRecord(frame: current, recordedAt: now)
+                        clearanceLog.info(
+                            "pid=\(pid) refused frame=\(NSStringFromRect(current), privacy: .public) target=\(NSStringFromRect(target), privacy: .public) moveErr=\(moveErr.rawValue) sizeErr=\(sizeErr.rawValue) enhanced=\(disabledEnhancedUI)")
                     } else {
                         refusalBackoff.removeValue(forKey: key)
+                        adjustedAny = true
+                        clearanceLog.info(
+                            "pid=\(pid) adjusted \(NSStringFromRect(current), privacy: .public) -> \(NSStringFromRect(after), privacy: .public)")
                     }
                 }
             }
-            return (false, false)
+            return (false, false, adjustedAny)
         }
 
         private static func onscreenLayer0Windows(eligiblePIDs: Set<pid_t>) -> [(pid: pid_t, bounds: CGRect)] {
@@ -346,21 +446,47 @@ final class WindowClearanceService {
             CGEventSource.buttonState(.combinedSessionState, button: .left)
         }
 
+        @discardableResult
         private func apply(
             target: CGRect,
             current: CGRect,
             element: AXUIElement,
             obstacle: DisplayBarObstacle,
             canMove: Bool,
-            canResize: Bool
-        ) {
+            canResize: Bool,
+            generation: UInt64
+        ) -> (moveErr: AXError, sizeErr: AXError) {
             let needsMove = canMove && (abs(target.origin.x - current.origin.x) > 1
                 || abs(target.origin.y - current.origin.y) > 1)
             let needsResize = canResize && (abs(target.size.width - current.size.width) > 1
                 || abs(target.size.height - current.size.height) > 1)
 
-            if needsMove { setPoint(target.origin, on: element) }
-            if needsResize { setSize(target.size, on: element) }
+            func writeSize(_ size: CGSize) -> AXError {
+                guard isCurrent(generation), !Self.isPrimaryMouseButtonDown() else { return .cannotComplete }
+                return setSize(size, on: element)
+            }
+            func writePoint(_ point: CGPoint) -> AXError {
+                guard isCurrent(generation), !Self.isPrimaryMouseButtonDown() else { return .cannotComplete }
+                return setPoint(point, on: element)
+            }
+
+            var moveErr: AXError = .success
+            var sizeErr: AXError = .success
+
+            if needsMove && needsResize {
+                // Shrink before moving so macOS screen-edge constraints do not fight the move,
+                // then re-apply size if the app reset dimensions during the move.
+                sizeErr = writeSize(target.size)
+                moveErr = writePoint(target.origin)
+                if let actualSize = sizeAttribute(element, kAXSizeAttribute),
+                   abs(actualSize.width - target.size.width) > WindowClearance.tolerance
+                    || abs(actualSize.height - target.size.height) > WindowClearance.tolerance {
+                    sizeErr = writeSize(target.size)
+                }
+            } else {
+                if needsMove { moveErr = writePoint(target.origin) }
+                if needsResize { sizeErr = writeSize(target.size) }
+            }
 
             // If macOS pushed a shifted window back down under a menu bar, trim its height instead.
             if obstacle.edge == .bottom, needsMove, canResize,
@@ -370,8 +496,9 @@ final class WindowClearanceService {
                 let trimmed = CGSize(
                     width: actualSize.width,
                     height: max(1, (obstacle.workArea.maxY - actualOrigin.y).rounded(.down)))
-                setSize(trimmed, on: element)
+                sizeErr = writeSize(trimmed)
             }
+            return (moveErr, sizeErr)
         }
 
         private func rectsClose(_ a: CGRect, _ b: CGRect, tolerance: CGFloat) -> Bool {
@@ -421,16 +548,18 @@ final class WindowClearanceService {
             return AXValueGetValue(axValue as! AXValue, .cgSize, &size) ? size : nil
         }
 
-        private func setPoint(_ point: CGPoint, on element: AXUIElement) {
+        @discardableResult
+        private func setPoint(_ point: CGPoint, on element: AXUIElement) -> AXError {
             var mutable = point
-            guard let value = AXValueCreate(.cgPoint, &mutable) else { return }
-            AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+            guard let value = AXValueCreate(.cgPoint, &mutable) else { return .failure }
+            return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
         }
 
-        private func setSize(_ size: CGSize, on element: AXUIElement) {
+        @discardableResult
+        private func setSize(_ size: CGSize, on element: AXUIElement) -> AXError {
             var mutable = size
-            guard let value = AXValueCreate(.cgSize, &mutable) else { return }
-            AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+            guard let value = AXValueCreate(.cgSize, &mutable) else { return .failure }
+            return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
         }
     }
 }

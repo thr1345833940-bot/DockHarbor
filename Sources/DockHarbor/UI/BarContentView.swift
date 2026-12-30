@@ -152,12 +152,29 @@ final class BarContentView: NSView {
     /// Reconfigures the strip, updating only the subviews whose state changed.
     /// - Returns: `true` if layout geometry (length or item slots) may have changed.
     @discardableResult
-    func configure(items: [DockItem], settings: Settings, thickness: CGFloat, scale: CGFloat) -> Bool {
+    func configure(items sourceItems: [DockItem], settings: Settings, thickness: CGFloat, scale: CGFloat, availableLength: CGFloat? = nil) -> Bool {
         let nextMetrics = BarMetrics(thickness: thickness, settings: settings)
         let settingsChanged = !hasConfigured || self.settings != settings
         let metricsChanged = !hasConfigured || self.metrics != nextMetrics
         let scaleChanged = !hasConfigured || self.scale != scale
-        let itemsChanged = !hasConfigured || self.items != items
+        // Fit with the same metrics and solver used by layout, per bar's screen length.
+        let previousItems = self.items
+        self.settings = settings
+        self.metrics = nextMetrics
+        if metricsChanged, labelWidthFontSize != nextMetrics.labelFontSize {
+            labelWidthCache.removeAll(keepingCapacity: true)
+            labelWidthFontSize = nextMetrics.labelFontSize
+        }
+        let items: [DockItem]
+        if sourceItems.contains(where: \.isWindow), let availableLength {
+            items = WindowTaskGrouping.fit(sourceItems,
+                available: max(0, availableLength - 2 * metrics.endPadding),
+                rows: metrics.rows, labelExtra: 30 * settings.barSize.multiplier,
+                minimum: minimumLength, desired: desiredLength)
+        } else {
+            items = sourceItems
+        }
+        let itemsChanged = !hasConfigured || previousItems != items
         guard settingsChanged || metricsChanged || scaleChanged || itemsChanged else { return false }
 
         let layoutChanged = settingsChanged || metricsChanged || scaleChanged
@@ -168,11 +185,6 @@ final class BarContentView: NSView {
         self.scale = scale
         self.metrics = nextMetrics
         hasConfigured = true
-
-        if metricsChanged, labelWidthFontSize != nextMetrics.labelFontSize {
-            labelWidthCache.removeAll(keepingCapacity: true)
-            labelWidthFontSize = nextMetrics.labelFontSize
-        }
 
         if settingsChanged || metricsChanged {
             applyBackground()
@@ -1175,6 +1187,12 @@ extension BarContentView {
 extension BarContentView: ItemViewDelegate {
     func itemViewBeginInteraction(_ view: ItemView) { beginInteraction() }
     func itemViewEndInteraction(_ view: ItemView) { endInteraction() }
+
+    func activateVisibleSlot(_ slot: Int) -> Bool {
+        guard let view = itemViews.first(where: { $0.item.slotNumber == slot }) else { return false }
+        itemView(view, clicked: .activate)
+        return true
+    }
 
     func itemView(_ view: ItemView, clicked action: ClickAction) {
         // Only the plain click opens something here. ⌘-clicking a folder means "show me where this

@@ -131,7 +131,8 @@ final class VolumeService {
         if let name = NSRunningApplication(processIdentifier: pid)?.localizedName { return name }
         var buffer = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        let name = String(cString: buffer)
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        let name = String(decoding: bytes, as: UTF8.self)
         return name.isEmpty ? nil : name
     }
 }

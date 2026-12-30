@@ -64,12 +64,12 @@ final class WindowPreviewService {
     private func match(_ reference: WindowRef) async -> SCWindow? {
         let windows = await shareableWindows()
         let fallback = NSRunningApplication(processIdentifier: reference.pid)?.localizedName ?? "Window"
-        let candidates = windows.filter { window in
-            window.owningApplication?.processID == reference.pid
-                && ((window.title ?? "").isEmpty ? fallback : window.title ?? "") == reference.title
+        let candidates = windows.map { window in
+            WindowPreviewMatcher.Candidate(pid: window.owningApplication?.processID ?? -1,
+                number: window.windowID, title: (window.title ?? "").isEmpty ? fallback : window.title ?? "",
+                frame: window.frame)
         }
-        guard !candidates.isEmpty else { return nil }
-        return candidates[min(reference.duplicateIndex, candidates.count - 1)]
+        return WindowPreviewMatcher.match(reference, candidates: candidates).map { windows[$0] }
     }
 
     private func shareableWindows() async -> [SCWindow] {

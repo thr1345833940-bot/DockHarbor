@@ -2,8 +2,7 @@ import AppKit
 
 /// The bar's window.
 ///
-/// Level 21 = `kCGDockWindowLevel + 1`: above the system Dock (so we occlude its reveal strip even
-/// if the preference-based suppression is ever defeated) and below the menu bar and menus.
+/// A normal floating bar leaves input-method and other system overlays above it.
 final class BarPanel: NSPanel {
     init() {
         super.init(
@@ -20,9 +19,15 @@ final class BarPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         isReleasedWhenClosed = false
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+        level = .floating
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         animationBehavior = .none
+    }
+
+    static func level(coveringParkedDock: Bool, isFullScreen: Bool = false) -> NSWindow.Level {
+        (coveringParkedDock && !isFullScreen)
+            ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+            : .floating
     }
 
     /// Set only while the bar has been handed the keyboard (§5.27), which is the one time it should

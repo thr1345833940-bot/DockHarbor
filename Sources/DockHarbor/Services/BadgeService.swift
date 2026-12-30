@@ -50,6 +50,25 @@ final class BadgeService {
         dock.merging(commands) { _, configured in configured }
     }
 
+    /// Whether badges are active at all. Off stops both the command poll and the file watcher so
+    /// disabling badges costs zero wakeups.
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            if isEnabled {
+                startWatching()
+                reloadConfiguration(force: true)
+                syncPolling()
+                if hasSources { tick() }
+            } else {
+                stopPolling()
+                watcher?.stop()
+                watcher = nil
+                inFlight.invalidateAll()
+            }
+        }
+    }
+
     /// Whether the Dock's own tiles are read at all. Off while the bar is not drawing badges.
     var readsDockBadges: Bool {
         get { reader.isEnabled }
@@ -64,45 +83,74 @@ final class BadgeService {
     private let persistence: Persistence
     private var configuration = BadgeConfiguration()
     private var lastRun: [String: Date] = [:]
-    /// mtime of `badges.json` when we last read it, so an untouched file costs one `stat` a tick
-    /// rather than a file read and a JSON decode.
-    private var configurationStamp: Double?
+    /// Metadata fingerprint of `badges.json` when we last read it, so an untouched file costs one
+    /// `stat` on a watcher event rather than a file read and a JSON decode.
+    private var configurationStamp: ConfigFileStamp?
     private var inFlight = RequestTokens()
     private var poll: Poll?
+    private var watcher: ConfigFileWatcher?
 
-    /// How often we look for work. Individual sources have their own, longer, periods.
+    /// How often we look for work when at least one command source is enabled. Individual sources
+    /// have their own, longer, periods.
     private static let tick: TimeInterval = 5
     /// A command that has not answered by now is not going to be useful.
     nonisolated private static let commandTimeout: TimeInterval = 10
+
+    var isPolling: Bool { poll != nil }
 
     init(persistence: Persistence) {
         self.persistence = persistence
         reloadConfiguration(force: true)
         reader.onChange = { [weak self] in self?.onChange?() }
-
-        poll = Poll(every: BadgeService.tick, tolerance: 1) { [weak self] in self?.tick() }
-        tick()
+        startWatching()
+        syncPolling()
+        if isEnabled && hasSources { tick() }
     }
 
     func stop() {
-        poll?.invalidate()
-        poll = nil
+        stopPolling()
+        watcher?.stop()
+        watcher = nil
         inFlight.invalidateAll()
         reader.stop()
     }
 
     var hasSources: Bool { configuration.sources.contains(where: \.isEnabled) }
 
+    private func startWatching() {
+        guard watcher == nil else { return }
+        watcher = ConfigFileWatcher(
+            directory: persistence.directory,
+            fileURL: persistence.badgesURL
+        ) { [weak self] in
+            self?.reloadConfiguration()
+        }
+    }
+
+    private func syncPolling() {
+        let wantsPoll = isEnabled && hasSources
+        if wantsPoll, poll == nil {
+            poll = Poll(every: BadgeService.tick, tolerance: 1) { [weak self] in self?.tick() }
+        } else if !wantsPoll {
+            stopPolling()
+        }
+    }
+
+    private func stopPolling() {
+        poll?.invalidate()
+        poll = nil
+    }
+
     func reloadConfiguration(force: Bool = false) {
-        var info = stat()
-        let stamp: Double? = stat(persistence.badgesURL.path, &info) == 0
-            ? Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-            : nil
+        let stamp = ConfigFileStamp.read(at: persistence.badgesURL.path)
         guard force || stamp != configurationStamp else { return }
         configurationStamp = stamp
 
         let next = persistence.loadBadgeConfiguration()
-        guard next != configuration else { return }
+        guard next != configuration else {
+            syncPolling()
+            return
+        }
         let previous = configuration.sources.filter(\.isEnabled)
         let current = next.sources.filter(\.isEnabled)
         for source in previous where !current.contains(source) {
@@ -116,11 +164,17 @@ final class BadgeService {
         let known = Set(next.sources.filter(\.isEnabled).map(\.bundleID))
         commandCounts = commandCounts.filter { known.contains($0.key) }
         lastRun = lastRun.filter { known.contains($0.key) }
+        syncPolling()
         onChange?()
+        if isEnabled && hasSources && !force {
+            tick()
+        }
     }
 
     private func tick() {
+        guard isEnabled else { return }
         reloadConfiguration()
+        guard hasSources else { return }
         let now = Date()
         for source in configuration.sources where source.isEnabled {
             guard !inFlight.contains(source.bundleID) else { continue }
@@ -163,27 +217,10 @@ final class BadgeService {
     /// Off the main thread, with a watchdog: an `osascript` that raises an Automation prompt can sit
     /// there indefinitely, and the bar must not.
     nonisolated private static func execute(_ command: String, timeout: TimeInterval) -> Int? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-
-        do { try process.run() } catch {
-            NSLog("DockHarbor: badge command failed to start — \(error.localizedDescription)")
+        guard let output = SubprocessRunner.run("/bin/sh", ["-c", command], timeout: timeout) else {
             return nil
         }
-
-        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        watchdog.cancel()
-
-        guard process.terminationStatus == 0 else { return nil }
-        return firstNumber(in: String(decoding: data, as: UTF8.self))
+        return firstNumber(in: output)
     }
 
     /// The first run of digits in the output, so `"12"`, `"12 unread"` and a chatty script that ends

@@ -68,6 +68,20 @@ enum WindowClearance {
     /// as maximized / edge-tiled and resized in place rather than shifted off the top/opposite edge.
     private static let edgeSnapMargin: CGFloat = 8.0
 
+    /// Accepts standard windows and frameless/custom main windows that report an empty or unknown
+    /// AX subrole (common in some Electron, Chromium, and SwiftUI apps), while excluding dialogs,
+    /// sheets, popovers, floating palettes, and tiny utility strips.
+    static func isEligibleSubrole(_ subrole: String?, size: CGSize) -> Bool {
+        switch subrole {
+        case "AXStandardWindow":
+            return true
+        case nil, "", "AXUnknown":
+            return size.width >= 200 && size.height >= 120
+        default:
+            return false
+        }
+    }
+
     /// Picks the display that owns `window` by largest intersection area (falling back to center).
     static func owningDisplay(for window: CGRect, screens: [CGRect]) -> Int? {
         var bestIndex: Int?
@@ -214,20 +228,24 @@ enum WindowClearance {
     private static func straddlesAdjacentDisplay(
         window: CGRect, obstacle: DisplayBarObstacle, allScreens: [CGRect]
     ) -> Bool {
+        // Require substantial spillover onto an adjacent display before treating the window as
+        // intentionally straddling; a slight overshoot (e.g. dragged a few points past the bottom
+        // of an upper monitor) should still be clamped clear of the bar.
+        let straddleThreshold = max(obstacle.thickness, 48)
         let spill: CGRect
         switch obstacle.edge {
         case .bottom:
-            guard window.maxY > obstacle.screenBounds.maxY + 2 else { return false }
+            guard window.maxY > obstacle.screenBounds.maxY + straddleThreshold else { return false }
             spill = CGRect(
                 x: window.minX, y: obstacle.screenBounds.maxY,
                 width: window.width, height: window.maxY - obstacle.screenBounds.maxY)
         case .left:
-            guard window.minX < obstacle.screenBounds.minX - 2 else { return false }
+            guard window.minX < obstacle.screenBounds.minX - straddleThreshold else { return false }
             spill = CGRect(
                 x: window.minX, y: window.minY,
                 width: obstacle.screenBounds.minX - window.minX, height: window.height)
         case .right:
-            guard window.maxX > obstacle.screenBounds.maxX + 2 else { return false }
+            guard window.maxX > obstacle.screenBounds.maxX + straddleThreshold else { return false }
             spill = CGRect(
                 x: obstacle.screenBounds.maxX, y: window.minY,
                 width: window.maxX - obstacle.screenBounds.maxX, height: window.height)

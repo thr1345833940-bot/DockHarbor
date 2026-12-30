@@ -156,7 +156,9 @@
 "Add Separator" = "添加分隔线";
 
 /* PreferencesView.swift:104 */
-"Align icons" = "对齐图标";
+
+/* Desktop filter bar — show all desktop items */
+"All" = "全部";
 
 /* Apps Menu contents
    Settings.swift:41 */
@@ -240,11 +242,10 @@
 
 /* Settings tab: how the bar acts
    PreferencesTabController.swift:21 */
-"Behaviour" = "行为";
 
 /* Bar scale: half again as thick as Small, 48pt
    Settings.swift:136 */
-"Big" = "大";
+"Big" = "标准";
 
 /* App category
    AppCategory.swift:62 */
@@ -319,6 +320,9 @@
 
 /* PreferencesView.swift:327 */
 "Custom Icons Folder…" = "自定图标文件夹…";
+
+/* Footer under Advanced Configuration explaining badge and progress source files */
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "自定义角标和进度命令在配置文件夹中的 badges.json 与 progress.json 内配置。";
 
 /* Apps Menu shortcut: a combination the user records
    Settings.swift:93 */
@@ -521,7 +525,7 @@
 
 /* Footer under the export, import and restore defaults buttons
    PreferencesView.swift:966 */
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "导出会将设置保存为一个文件，供你留存或带到另一台 Mac；导入则可从文件恢复设置。导入或恢复默认设置都不会更改“系统 Dock”页签，也不会更改单独保存在文件中的内容：固定项目、名称、图标，以及徽标和进度来源。\n\n布局包含你固定的项目、为它们设置的名称和排列顺序。导入布局会替换当前固定的项目。应用按应用本身识别，而不是按路径；主文件夹中的文件和文件夹则按所在位置识别。因此，从另一台 Mac 导出的布局也能在此处找到对应项目。此 Mac 上不存在的项目会跳过，并会告知你具体内容。";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "导出会将设置保存为一个文件，供你留存或带到另一台 Mac；导入则可从文件恢复设置。导入或恢复默认设置都不会更改“系统 Dock”页签，也不会更改单独保存在文件中的内容：固定项目、名称、图标，以及徽标和进度来源。\n\n布局包含你固定的项目、为它们设置的名称和排列顺序。导入布局会替换当前固定的项目。应用按应用本身识别，而不是按路径；主文件夹中的文件和文件夹则按所在位置识别。因此，从另一台 Mac 导出的布局也能在此处找到对应项目。此 Mac 上不存在的项目会跳过，并会告知你具体内容。";
 
 /* PreferencesView.swift:289 */
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "外部磁盘、磁盘映像和服务器，位于“废纸篓”旁边，其菜单中包含“弹出”。";
@@ -548,7 +552,7 @@
 
 /* Bar length: only as long as its contents
    Settings.swift:26 */
-"Fit to Icons" = "适合图标";
+"Fit to Icons" = "贴合内容";
 
 /* Launcher heading for the common folders
    AppCategory.swift:29 */
@@ -583,7 +587,7 @@
 
 /* Bar length: the whole screen edge
    Settings.swift:27 */
-"Full Width" = "铺满屏幕宽度";
+"Full Width" = "铺满屏幕";
 
 /* App category
    AppCategory.swift:96 */
@@ -591,7 +595,6 @@
 
 /* Settings tab: permissions, login item, updates
    PreferencesTabController.swift:23 */
-"General" = "一般";
 
 /* PreferencesView.swift:85 */
 "Give each window its own button" = "每个窗口单独显示一个按钮";
@@ -674,15 +677,14 @@
 "Icon spacing" = "图标间距";
 
 /* PreferencesView.swift:329 */
-"Icons" = "图标";
 
 /* How each cell is drawn
    Settings.swift:159 */
-"Icons Only" = "仅显示图标";
+"Icons Only" = "仅图标";
 
 /* How each cell is drawn
    Settings.swift:160 */
-"Icons with Labels" = "显示图标和名称";
+"Icons with Labels" = "图标与名称";
 
 /* PreferencesView.swift:900 */
 "Import Layout…" = "导入布局…";
@@ -1176,7 +1178,6 @@
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "仅在按下琴键时采样。应用程序的辅助进程也会计入其中； Safari 的选项卡不能，因为 macOS 将它们提供给 launchd 而不是 Safari。";
 
 /* PreferencesView.swift:70 */
-"Scale" = "缩放";
 
 /* PreferencesView.swift:592 */
 "Scroll on an app to step through its windows" = "在应用上滚动以切换窗口";
@@ -1303,7 +1304,7 @@
 
 /* Bar scale: the slimmer of the two, 32pt
    Settings.swift:135 */
-"Small" = "小";
+"Small" = "紧凑";
 
 /* Footer under the layout controls
    PreferencesView.swift:210 */
@@ -1463,7 +1464,7 @@
 
 /* Design named after Ubuntu's Unity launcher
    DesignPreset.swift:113 */
-"Unity" = "团结";
+"Unity" = "Unity";
 
 /* Trade-off of the ⌃Esc shortcut choice
    Settings.swift:104 */
@@ -1668,6 +1669,9 @@
 "Export Desktop Layout" = "导出桌面布局";
 
 "Folder Size" = "文件夹尺寸";
+"Small · 1×1" = "小 · 1×1";
+"Medium · 2×1" = "中 · 2×1";
+"Large · 2×2" = "大 · 2×2";
 
 "Import Desktop Layout" = "导入桌面布局";
 
@@ -1708,7 +1712,7 @@
 "Bar on this display" = "此屏幕的显示栏";
 "Follow Global" = "跟随全局";
 "Windows shown" = "窗口显示范围";
-"Reset This Display" = "重置此屏幕设置";
+"Reset This Display" = "重置为全局";
 "Per-Display Settings" = "分屏幕独立设置";
 "Customize physical displays and Splits virtual screens independently. Any option left on Follow Global uses your main settings, and each screen restores its own profile when connected or split." = "可分别为物理显示器和 Splits 虚拟分屏独立配置显示栏。保持“跟随全局”的选项会继承主设置；各屏幕在重新连接或分屏/合并时会自动恢复各自配置。";
 "Keep windows clear of the bar" = "防止应用窗口侵入显示栏";
@@ -1741,3 +1745,55 @@
 "Items will be moved to the Trash so you can restore them later." = "所选项目将移到废纸篓，之后仍可恢复。";
 "Select All" = "全选";
 "Deselect All" = "取消全选";
+
+"Review before removing" = "请确认归属后再移除";
+
+"Appearance & Layout" = "外观与布局";
+
+"Bar Contents" = "栏内容";
+
+"Windows & Interaction" = "窗口与交互";
+
+"Displays & Full Screen" = "显示器与全屏";
+
+"Launcher" = "启动器";
+
+"General & System" = "通用与系统";
+
+"Bar Height" = "栏高度";
+
+"Bar Width" = "栏宽度";
+
+"Button Style" = "按钮样式";
+
+"Alignment" = "对齐方式";
+
+"More Information" = "更多说明";
+
+"Windows" = "窗口";
+
+"Display Override" = "独立覆盖";
+
+"Overridden" = "已覆盖";
+
+"Advanced Configuration" = "高级配置";
+
+"Application Scan Folders" = "应用扫描目录";
+
+"Configuration Folder" = "配置文件夹";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "用于窗口列表、窗口避让、全屏检测、右 Command 快捷键、角标和提醒高亮。";
+
+"Control Finder" = "控制访达";
+
+"Needed only to empty the Trash." = "仅用于清倒废纸篓。";
+
+"Accessibility" = "辅助功能";
+
+"Screen Recording" = "屏幕录制";
+
+"Needed only to preview a window on hover." = "仅用于悬停窗口预览。";
+
+"Full Disk Access" = "完全磁盘访问权限";
+
+"Needed only for full recent-document lists and an exact Trash count." = "仅用于完整的最近文稿列表和精确的废纸篓计数。";

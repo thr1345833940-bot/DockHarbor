@@ -60,3 +60,17 @@ import Testing
     persistence.removeFromMediumApps(app)
     #expect(!persistence.containsInMediumApps(app))
 }
+
+@Test func supersededActivationCannotConsumeLatestWindowRequest() {
+    var requests = RequestTokens()
+    let first = requests.begin("window")
+    let second = requests.begin("window")
+    let oldFinished = requests.finish("window", token: first)
+    #expect(!oldFinished)
+    let latestFinished = requests.finish("window", token: second)
+    #expect(latestFinished)
+    let third = requests.begin("window")
+    requests.invalidateAll()
+    let cancelledFinished = requests.finish("window", token: third)
+    #expect(!cancelledFinished)
+}

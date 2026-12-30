@@ -85,6 +85,7 @@ struct UninstallItem: Identifiable, Equatable, Sendable {
     let kind: UninstallItemKind
     let sizeBytes: Int64
     var isSelected: Bool
+    var requiresReview = false
 
     var displayName: String {
         url.lastPathComponent
@@ -187,23 +188,58 @@ enum AppUninstallerService {
     static func scan(
         target: UninstallTarget,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        includeApplication: Bool = true
+        includeApplication: Bool = true,
+        otherApplications: [CatalogEntry] = []
     ) -> [UninstallItem] {
         let fm = FileManager.default
         var results: [UninstallItem] = []
         var seenCanonical: Set<String> = []
+        let targetPath = target.appURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let others = otherApplications.filter {
+            $0.url?.resolvingSymlinksInPath().standardizedFileURL.path != targetPath
+        }
+        let protectedIDs = Set(others.compactMap(\.bundleID).map { $0.lowercased() })
+        let sharedPrimaryID = target.bundleID.map { protectedIDs.contains($0.lowercased()) } ?? false
+        let protectedNames = Set(others.flatMap { entry in
+            [entry.name, entry.url?.deletingPathExtension().lastPathComponent ?? ""]
+        }.map { $0.lowercased().filter { !$0.isWhitespace } })
+        let ownIDs = Set(target.allBundleIDs.map { $0.lowercased() })
 
         func appendIfNew(_ url: URL, kind: UninstallItemKind, within allowedRoot: URL? = nil) {
             let standardized = url.standardizedFileURL
+            var requiresReview = false
+            if kind != .application {
+                // Strip known suffixes only; a sibling product's longer identifier wins.
+                let name = stripTrailingExtensions(standardized.lastPathComponent,
+                    extensions: ["plist", "binarycookies", "log", "savedState"]).lowercased()
+                let ownMatch = mostSpecificID(name, ids: ownIDs)
+                let otherMatch = mostSpecificID(name, ids: protectedIDs)
+                if let otherMatch, otherMatch.count >= (ownMatch?.count ?? 0) { return }
+                let compactName = name.filter { !$0.isWhitespace }
+                if protectedNames.contains(compactName), ownMatch != name { return }
+                if kind == .crashReports, protectedNames.contains(where: { other in
+                    !other.isEmpty && ["_", "-", "."].contains { compactName.hasPrefix(other + $0) }
+                }) { return }
+                if kind == .groupContainers,
+                   matchesGroupContainer(name: name, bundleIDs: protectedIDs) { return }
+                let byHostExact = allowedRoot?.lastPathComponent == "ByHost" && ownIDs.contains { id in
+                    guard name.hasPrefix(id + ".") else { return false }
+                    return UUID(uuidString: String(name.dropFirst(id.count + 1))) != nil
+                }
+                requiresReview = kind == .groupContainers || !(ownIDs.contains(name) || byHostExact)
+                // Other installed copies with the same bundle ID may still need these files.
+                if sharedPrimaryID { return }
+            }
             guard fm.fileExists(atPath: standardized.path) else { return }
 
             if let allowedRoot {
                 // Guard against symlinks escaping the scanned Library directory.
                 let rootPath = allowedRoot.resolvingSymlinksInPath().standardizedFileURL.path
                 let candidatePath = standardized.resolvingSymlinksInPath().standardizedFileURL.path
-                if candidatePath != standardized.path {
-                    guard candidatePath.hasPrefix(rootPath + "/") else { return }
-                }
+                let libraryPath = homeDirectory.appendingPathComponent("Library")
+                    .resolvingSymlinksInPath().standardizedFileURL.path
+                guard rootPath.hasPrefix(libraryPath + "/"),
+                      candidatePath.hasPrefix(rootPath + "/") else { return }
             }
 
             let canonicalKey = standardized.path.lowercased()
@@ -214,7 +250,8 @@ enum AppUninstallerService {
                 url: standardized,
                 kind: kind,
                 sizeBytes: size,
-                isSelected: kind.selectedByDefault))
+                isSelected: kind.selectedByDefault && !requiresReview,
+                requiresReview: requiresReview))
         }
 
         if includeApplication {
@@ -444,13 +481,14 @@ enum AppUninstallerService {
         guard !stillRemaining.isEmpty else {
             return (removed, [], false)
         }
+        if let error = recycleError as NSError?,
+           error.code == NSUserCancelledError || error.code == -128 {
+            return (removed, [], true)
+        }
 
         // Tier 3: Finder AppleEvent `delete`, which prompts Touch ID / Admin auth when required.
         remaining = stillRemaining
-        _ = await MainActor.run {
-            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
-                .first?.activate()
-        }
+        await activateFinderForAuth()
         do {
             try await Trash.deleteViaFinder(remaining)
         } catch TrashError.userCancelled {
@@ -474,6 +512,23 @@ enum AppUninstallerService {
         return (removed, finalFailures, false)
     }
 
+    /// Reliably brings Finder to the foreground via LaunchServices so macOS 14+ cooperative
+    /// activation does not bury Touch ID / Admin authentication prompts behind other windows.
+    private static func activateFinderForAuth() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                let finderURL = NSWorkspace.shared.urlForApplication(
+                    withBundleIdentifier: "com.apple.finder")
+                    ?? URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                NSWorkspace.shared.openApplication(at: finderURL, configuration: configuration) { _, _ in
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
     // MARK: - Matching helpers
 
     static func isSafeNameForMatching(_ name: String) -> Bool {
@@ -484,6 +539,12 @@ enum AppUninstallerService {
         // Require at least 4 ASCII characters, or 2+ characters if it contains CJK / non-ASCII scripts.
         let hasNonASCII = trimmed.unicodeScalars.contains { !$0.isASCII }
         return hasNonASCII ? trimmed.count >= 2 : trimmed.count >= 4
+    }
+
+    private static func mostSpecificID(_ name: String, ids: Set<String>) -> String? {
+        ids.filter { id in
+            !id.isEmpty && (name == id || [".", "_", "-"].contains { name.hasPrefix(id + $0) })
+        }.max { $0.count < $1.count }
     }
 
     static func matchesBundleIDOnly(

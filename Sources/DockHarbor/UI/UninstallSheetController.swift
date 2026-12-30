@@ -28,6 +28,9 @@ final class UninstallSheetController: NSObject {
     private var isScanning = true
     private var isRemoving = false
     private var scanTask: Task<Void, Never>?
+    private var removalTask: Task<Void, Never>?
+    private var isWaitingForExit = false
+    private let installedApplications: [CatalogEntry]
     private var selfRetain: UninstallSheetController?
     private var pendingResult: UninstallResult?
 
@@ -48,11 +51,13 @@ final class UninstallSheetController: NSObject {
         appURL: URL,
         appName: String,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        installedApplications: [CatalogEntry] = [],
         onComplete: @escaping (UninstallResult) -> Void,
         onDismiss: @escaping () -> Void = {}
     ) {
         self.target = AppUninstallerService.inspect(appURL: appURL, fallbackName: appName)
         self.homeDirectory = homeDirectory
+        self.installedApplications = installedApplications
         self.onComplete = onComplete
         self.onDismiss = onDismiss
 
@@ -103,9 +108,12 @@ final class UninstallSheetController: NSObject {
 
         let target = self.target
         let home = self.homeDirectory
+        let installed = installedApplications
         scanTask = Task { [weak self] in
             let found = await Task.detached(priority: .userInitiated) {
-                AppUninstallerService.scan(target: target, homeDirectory: home, includeApplication: true)
+                let current = AppCatalog.scan()
+                return AppUninstallerService.scan(target: target, homeDirectory: home,
+                    includeApplication: true, otherApplications: installed + current)
             }.value
             guard !Task.isCancelled, let self else { return }
             self.isScanning = false
@@ -160,18 +168,20 @@ final class UninstallSheetController: NSObject {
 
     @objc private func toggleRowCheck(_ sender: NSButton) {
         let row = sender.tag
-        guard items.indices.contains(row) else { return }
+        guard !isRemoving, items.indices.contains(row) else { return }
         items[row].isSelected = sender.state == .on
         updateSummary()
     }
 
     @objc private func selectAllClicked() {
+        guard !isRemoving else { return }
         for index in items.indices { items[index].isSelected = true }
         tableView.reloadData()
         updateSummary()
     }
 
     @objc private func deselectAllClicked() {
+        guard !isRemoving else { return }
         for index in items.indices { items[index].isSelected = false }
         tableView.reloadData()
         updateSummary()
@@ -184,6 +194,10 @@ final class UninstallSheetController: NSObject {
     }
 
     @objc private func cancelClicked() {
+        if isRemoving {
+            if isWaitingForExit { removalTask?.cancel() }
+            return
+        }
         scanTask?.cancel()
         closeSheet()
     }
@@ -196,7 +210,9 @@ final class UninstallSheetController: NSObject {
             return
         }
 
+        let snapshot = selected
         isRemoving = true
+        tableView.reloadData()
         confirmButton.isEnabled = false
         cancelButton.isEnabled = false
         selectAllButton.isEnabled = false
@@ -208,14 +224,18 @@ final class UninstallSheetController: NSObject {
             comment: "Status shown while the uninstaller moves selected files to Trash")
         statusLabel.isHidden = false
 
-        Task { [weak self] in
+        removalTask = Task { [weak self] in
             guard let self else { return }
             let running = self.matchingRunningApps
             if !running.isEmpty {
+                self.isWaitingForExit = true
+                self.cancelButton.isEnabled = true
                 for app in running { _ = app.terminate() }
                 let exited = await self.waitForExit(of: running, timeout: 4.0)
-                if !exited {
+                self.isWaitingForExit = false
+                if Task.isCancelled || !exited {
                     self.isRemoving = false
+                    self.tableView.reloadData()
                     self.progressIndicator.stopAnimation(nil)
                     self.progressIndicator.isHidden = true
                     self.cancelButton.isEnabled = true
@@ -226,11 +246,22 @@ final class UninstallSheetController: NSObject {
                         comment: "Error shown when a running app refuses to exit before uninstall")
                     self.updateRunningState()
                     self.updateSummary()
+                    if Task.isCancelled { self.closeSheet() }
                     return
                 }
             }
 
-            let snapshot = self.items
+            // The bundle may have been replaced while scanning or waiting for exit.
+            let current = AppUninstallerService.inspect(appURL: self.target.appURL)
+            guard current.bundleID == self.target.bundleID,
+                  LauncherUninstall.canTrash(self.target.appURL) else {
+                self.isRemoving = false
+                self.pendingResult = UninstallResult(removedApplication: false, removedURLs: [],
+                    failures: [(self.target.appURL, String(localized: "Application unavailable"))])
+                self.closeSheet()
+                return
+            }
+            self.cancelButton.isEnabled = false
             let appURL = self.target.appURL
             let result = await AppUninstallerService.moveSelectedToTrash(items: snapshot, appURL: appURL)
 
@@ -246,7 +277,7 @@ final class UninstallSheetController: NSObject {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if apps.allSatisfy(\.isTerminated) { return true }
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
         }
         return apps.allSatisfy(\.isTerminated)
     }
@@ -495,6 +526,8 @@ final class UninstallSheetController: NSObject {
 // MARK: - Window delegate
 
 extension UninstallSheetController: NSWindowDelegate {
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !isRemoving }
+
     func windowWillClose(_ notification: Notification) {
         finishDismiss()
     }
@@ -519,6 +552,7 @@ extension UninstallSheetController: NSTableViewDataSource, NSTableViewDelegate {
         case ColumnID.check:
             let button = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRowCheck(_:)))
             button.state = entry.isSelected ? .on : .off
+            button.isEnabled = !isRemoving
             button.tag = row
             return button
 
@@ -556,7 +590,11 @@ extension UninstallSheetController: NSTableViewDataSource, NSTableViewDelegate {
             let cell = NSTableCellView()
             let label = NSTextField(labelWithString: entry.kind.title)
             label.font = .systemFont(ofSize: 11)
-            label.textColor = entry.kind == .groupContainers ? .systemOrange : .secondaryLabelColor
+            label.textColor = entry.requiresReview ? .systemOrange : .secondaryLabelColor
+            if entry.requiresReview {
+                label.stringValue += " ⚠︎"
+                label.toolTip = String(localized: "Review before removing")
+            }
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(label)

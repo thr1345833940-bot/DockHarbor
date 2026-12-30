@@ -161,11 +161,11 @@ public enum Trash {
         }
     }
 
-    /// Asks Finder to move items to the Trash via AppleEvent (`core`/`delo`).
+    /// Asks Finder to move items to the Trash via its `delete` scripting command.
     ///
     /// Required for `root:wheel` and Mac App Store bundles in `/Applications`, where direct
-    /// `FileManager.trashItem` calls fail with permission errors while Finder presents macOS's
-    /// native Touch ID / administrator authentication prompt and preserves "Put Back".
+    /// `FileManager.trashItem` and `NSWorkspace.recycle` fail with permission errors while Finder
+    /// presents macOS's native Touch ID / administrator authentication prompt and preserves "Put Back".
     public static func deleteViaFinder(_ urls: [URL]) async throws {
         guard !urls.isEmpty else { return }
         try await Task.detached(priority: .userInitiated) {
@@ -173,36 +173,62 @@ public enum Trash {
         }.value
     }
 
+    /// Invokes a fixed AppleScript handler via a typed AppleEvent parameter list (no path string
+    /// interpolation). Finder's `core/delo` rejects raw `typeFileURL` descriptors with `-1708`,
+    /// whereas converting each path to a POSIX `alias` inside Finder produces the exact object
+    /// specifier Finder requires across all volumes and batches them into a single auth prompt.
     private static func sendDeleteEvent(_ urls: [URL]) throws {
-        let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        let source = """
+        on deletePaths(paths)
+            tell application "Finder"
+                set targetItems to {}
+                repeat with p in paths
+                    set end of targetItems to (POSIX file (contents of p) as alias)
+                end repeat
+                with timeout of 120 seconds
+                    delete targetItems
+                end timeout
+            end tell
+        end deletePaths
+        """
+        guard let script = NSAppleScript(source: source) else {
+            throw TrashError.scriptFailed("Could not initialize Finder script.")
+        }
+        var compileError: NSDictionary?
+        guard script.compileAndReturnError(&compileError) else {
+            throw appleScriptError(compileError)
+        }
+
+        let pathsList = NSAppleEventDescriptor.list()
+        for (index, url) in urls.enumerated() {
+            pathsList.insert(NSAppleEventDescriptor(string: url.standardizedFileURL.path), at: index + 1)
+        }
+        let parameters = NSAppleEventDescriptor.list()
+        parameters.insert(pathsList, at: 1)
+
+        // Standard AppleScript subroutine event constants: 'ascr' / 'psbr' / 'snam'.
         let event = NSAppleEventDescriptor(
-            eventClass: AEEventClass(kCoreEventClass),
-            eventID: AEEventID(kAEDelete),
-            targetDescriptor: target,
+            eventClass: AEEventClass(0x61736372),
+            eventID: AEEventID(0x70736272),
+            targetDescriptor: NSAppleEventDescriptor.currentProcess(),
             returnID: AEReturnID(kAutoGenerateReturnID),
             transactionID: AETransactionID(kAnyTransactionID))
-        if urls.count == 1, let first = urls.first {
-            event.setParam(NSAppleEventDescriptor(fileURL: first), forKeyword: AEKeyword(keyDirectObject))
-        } else {
-            let list = NSAppleEventDescriptor.list()
-            for (index, url) in urls.enumerated() {
-                list.insert(NSAppleEventDescriptor(fileURL: url), at: index + 1)
-            }
-            event.setParam(list, forKeyword: AEKeyword(keyDirectObject))
+        event.setParam(NSAppleEventDescriptor(string: "deletepaths"), forKeyword: AEKeyword(0x736e616d))
+        event.setParam(parameters, forKeyword: AEKeyword(keyDirectObject))
+
+        var executionError: NSDictionary?
+        _ = script.executeAppleEvent(event, error: &executionError)
+        if let executionError {
+            throw appleScriptError(executionError)
         }
-        let reply: NSAppleEventDescriptor
-        do {
-            reply = try event.sendEvent(options: [.waitForReply, .canInteract], timeout: 120)
-        } catch {
-            let nsError = error as NSError
-            throw trashEventError(code: nsError.code, message: nsError.localizedDescription)
-        }
-        if let code = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value,
-           code != 0 {
-            let message = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString))?.stringValue
-                ?? "error \(code)"
-            throw trashEventError(code: Int(code), message: message)
-        }
+    }
+
+    static func appleScriptError(_ info: NSDictionary?) -> TrashError {
+        let code = (info?[NSAppleScript.errorNumber] as? Int) ?? -1
+        let message = (info?[NSAppleScript.errorBriefMessage] as? String)
+            ?? (info?[NSAppleScript.errorMessage] as? String)
+            ?? "error \(code)"
+        return trashEventError(code: code, message: message)
     }
 
     private static func trashEventError(code: Int, message: String) -> TrashError {

@@ -17,6 +17,7 @@ final class ScreenCoordinator {
     private(set) var overlay: BarOverlay?
     private(set) var activity: [pid_t: ActivitySample] = [:]
     private(set) var progress: [String: ProgressReport] = [:]
+    private var coveringParkedDock = false
     private var lastObstacles: [CGDirectDisplayID: DisplayBarObstacle] = [:]
 
     init(settings: Settings, delegate: BarContentViewDelegate) {
@@ -102,6 +103,7 @@ final class ScreenCoordinator {
                 controllers[id] = new
                 return new
             }()
+            controller.setCoveringParkedDock(coveringParkedDock)
             controller.update(
                 items: items(for: id, key: target.key),
                 settings: effective,
@@ -193,6 +195,13 @@ final class ScreenCoordinator {
     /// keyboard over when opened from that bar and has to give it back to the same place.
     var keyboardReturnApp: NSRunningApplication? { keyboardBar?.keyboardReturn }
 
+    func activateVisibleSlot(_ slot: Int) -> Bool {
+        guard let bar = barsByPreference().first,
+              bar.content.items.contains(where: { $0.slotNumber == slot }) else { return false }
+        bar.reveal()
+        return bar.content.activateVisibleSlot(slot)
+    }
+
     /// Moves focus to a bar, or gives it back if a bar already has it.
     ///
     /// Tries the bars in order of preference, since the first may be unable to take it — put away
@@ -207,6 +216,16 @@ final class ScreenCoordinator {
         for controller in barsByPreference() where controller.takeKeyboard(returningTo: fallback) {
             return
         }
+    }
+
+    func launcherBarFrame(for window: NSWindow?) -> NSRect? {
+        guard let window else { return nil }
+        return controllers.values.first { $0.panel === window }?.shownFrame
+    }
+
+    func setCoveringParkedDock(_ covering: Bool) {
+        coveringParkedDock = covering
+        for controller in controllers.values { controller.setCoveringParkedDock(covering) }
     }
 
     func reassertWindowOrder() {

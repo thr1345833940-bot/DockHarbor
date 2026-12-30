@@ -35,7 +35,7 @@
 "Add apps from All Apps or use the desktop menu." = "「すべてのアプリ」またはデスクトップメニューからアプリを追加します。";
 "Add to Desktop" = "デスクトップに追加";
 "Add to Medium Apps" = "時々使うアプリに追加";
-"Align icons" = "アイコンを整列";
+"All" = "すべて";
 "All Apps" = "すべてのアプリ";
 "All Displays" = "すべてのディスプレイ";
 "Also list System Settings, folders and power actions" = "システム設定、フォルダ、電源操作も表示";
@@ -60,7 +60,6 @@
 "Auto-hide" = "自動的に隠す";
 "Auto-hide the Bar" = "バーを自動的に隠す";
 "Badges" = "バッジ";
-"Behaviour" = "動作";
 "Big" = "大";
 "Books" = "ブック";
 "Bottom" = "下";
@@ -91,6 +90,7 @@
 "Custom" = "カスタム";
 "Custom Colour" = "カスタムカラー";
 "Custom Icons Folder…" = "カスタムアイコンのフォルダ…";
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "カスタムバッジおよび進捗コマンドは、設定フォルダ内の badges.json と progress.json で設定します。";
 "Custom Shortcut" = "カスタムショートカット";
 "Custom shortcut" = "カスタムショートカット";
 "Dark" = "ダーク";
@@ -145,7 +145,7 @@
 "Export Desktop Layout" = "デスクトップレイアウトを書き出す";
 "Export Layout…" = "レイアウトを書き出す…";
 "Export Settings…" = "設定を書き出す…";
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "設定を書き出すと1つのファイルに保存でき、別のMacに読み込めます。読み込みや初期化でシステムDockの設定、固定項目、名前、アイコン、バッジ・進捗の取得元は変更されません。\n\nレイアウトには固定項目、名前、並び順が含まれ、読み込むと現在の固定項目を置き換えます。アプリは識別情報、ホーム内のフォルダやファイルは相対位置で検索し、存在しない項目は省略して通知します。";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "設定を書き出すと1つのファイルに保存でき、別のMacに読み込めます。読み込みや初期化でシステムDockの設定、固定項目、名前、アイコン、バッジ・進捗の取得元は変更されません。\n\nレイアウトには固定項目、名前、並び順が含まれ、読み込むと現在の固定項目を置き換えます。アプリは識別情報、ホーム内のフォルダやファイルは相対位置で検索し、存在しない項目は省略して通知します。";
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "外部ディスク、ディスクイメージ、サーバをゴミ箱の隣に表示し、メニューから取り出せます。";
 "Familiar from other launchers. Replaces ⌥Space's non-breaking space." = "他のランチャーと同様の操作です。⌥Spaceの改行しないスペースを置き換えます。";
 "Favourites" = "よく使う項目";
@@ -156,6 +156,9 @@
 "Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder やメールなど最後のウインドウを閉じた後も起動し続けるアプリは、再びウインドウを開くまで起動中インジケータが消えます。非表示にした起動中アプリはバー末尾の「非表示のアプリ」メニューに移動します。使用中のアプリには常にマークが付きます。別のデスクトップにあるウインドウはこのデスクトップからは検出できないため、切り替えるまでマークが外れます。";
 "Fit to Icons" = "アイコンに合わせる";
 "Folder Size" = "フォルダのサイズ";
+"Small · 1×1" = "小 · 1×1";
+"Medium · 2×1" = "中 · 2×1";
+"Large · 2×2" = "大 · 2×2";
 "Folders" = "フォルダ";
 "Food & Drink" = "フードとドリンク";
 "Force Eject" = "強制的に取り出す";
@@ -166,7 +169,6 @@
 "Full Screen" = "フルスクリーン";
 "Full Width" = "全幅";
 "Games" = "ゲーム";
-"General" = "一般";
 "Give each window its own button" = "ウィンドウごとにボタンを表示";
 "Gives the bar the shape of one of its designs, as the tiles in Settings do." = "設定のデザインを選んだときと同じ形にバーを変更します。";
 "Granted" = "許可済み";
@@ -191,7 +193,6 @@
 "How rounded the bar's corners are." = "バーの角の丸みを調整します。";
 "Icon padding" = "アイコンの余白";
 "Icon spacing" = "アイコンの間隔";
-"Icons" = "アイコン";
 "Icons Only" = "アイコンのみ";
 "Icons with Labels" = "ラベル付きアイコン";
 "Import Desktop Layout" = "デスクトップレイアウトを読み込む";
@@ -344,7 +345,6 @@
 "Right-click an app for Open Recent. Without this, DockHarbor reads the app's own File ▸ Open Recent menu, which needs the app running and Accessibility. The Dock's lists have every app, running or not, but macOS keeps them behind Full Disk Access — which lets DockHarbor read any file you can. Nothing else in DockHarbor needs it except an exact count of the Trash." = "アプリを右クリックして最近使った項目を開きます。この設定なしでは、実行中のアプリの「ファイル ▸ 最近使った項目を開く」をアクセシビリティで読み取ります。macOSのDockの一覧は全アプリを対象にしますが、フルディスクアクセスが必要です。この権限でユーザーがアクセスできるファイルを読み取れます。ほかに必要なのはゴミ箱の正確な項目数の取得のみです。";
 "Rows" = "行";
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "キーを押している間のみ測定します。補助プロセスも含めますが、SafariのタブはmacOSがSafariではなくlaunchdに割り当てるため含まれません。";
-"Scale" = "拡大率";
 "Scroll on an app to step through its windows" = "アプリ上でスクロールしてウィンドウを切り替える";
 "Search %@" = "%@を検索";
 "Separators only show while the order is As Arranged." = "区切りは手動の並び順でのみ表示されます。";
@@ -510,3 +510,55 @@
 "Items will be moved to the Trash so you can restore them later." = "項目はゴミ箱に移動されるため、あとから元に戻せます。";
 "Select All" = "すべて選択";
 "Deselect All" = "選択解除";
+
+"Review before removing" = "削除前に関連性を確認してください";
+
+"Appearance & Layout" = "外観とレイアウト";
+
+"Bar Contents" = "バーの内容";
+
+"Windows & Interaction" = "ウインドウと操作";
+
+"Displays & Full Screen" = "ディスプレイとフルスクリーン";
+
+"Launcher" = "ランチャー";
+
+"General & System" = "一般とシステム";
+
+"Bar Height" = "バーの高さ";
+
+"Bar Width" = "バーの幅";
+
+"Button Style" = "ボタンのスタイル";
+
+"Alignment" = "配置";
+
+"More Information" = "詳細情報";
+
+"Windows" = "ウインドウ";
+
+"Display Override" = "ディスプレイ固有設定";
+
+"Overridden" = "個別設定あり";
+
+"Advanced Configuration" = "詳細設定";
+
+"Application Scan Folders" = "アプリのスキャンフォルダ";
+
+"Configuration Folder" = "設定フォルダ";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "ウインドウ一覧、重なりの回避、フルスクリーン検出、右 Command キーのショートカット、バッジと注意表示に使用します。";
+
+"Control Finder" = "Finder の操作";
+
+"Needed only to empty the Trash." = "ゴミ箱を空にするために使用します。";
+
+"Accessibility" = "アクセシビリティ";
+
+"Screen Recording" = "画面収録";
+
+"Needed only to preview a window on hover." = "ポインタを重ねた際のウインドウプレビューに使用します。";
+
+"Full Disk Access" = "フルディスクアクセス";
+
+"Needed only for full recent-document lists and an exact Trash count." = "最近使った書類の完全な一覧とゴミ箱の正確な項目数に使用します。";

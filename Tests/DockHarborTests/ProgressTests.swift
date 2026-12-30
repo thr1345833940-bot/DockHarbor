@@ -212,3 +212,40 @@ private func spotify() -> MediaPlayer { MediaPlayer.known(bundleID: "com.spotify
     #expect(report.kind == .custom)
     #expect(abs(report.fraction - 0.64) < 0.001)
 }
+
+@MainActor
+@Test func progressServiceDoesNotPollWhenIdleAndStopsWhenDisabled() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("dockharbor-progress-idle-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let persistence = Persistence(directory: directory)
+    persistence.seedProgressConfigurationIfMissing()
+    let service = ProgressService(persistence: persistence)
+    defer { service.stop() }
+
+    // Default config has no command sources and tracksMedia == false -> zero periodic wakeups.
+    #expect(!service.isPolling)
+
+    // Enabling media tracking turns polling on; disabling progress turns it back off.
+    service.tracksMedia = true
+    #expect(service.isPolling)
+    service.tracksMedia = false
+    #expect(!service.isPolling)
+
+    // Dynamically adding a command source via progress.json wakes the watcher and starts polling.
+    try #"{"sources":[{"bundleID":"com.example.render","command":"echo 50%","interval":5}]}"#
+        .write(to: persistence.progressURL, atomically: true, encoding: .utf8)
+
+    let deadline = Date().addingTimeInterval(8)
+    while service.reports["app:com.example.render"] == nil, Date() < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(service.isPolling)
+    #expect(abs((service.reports["app:com.example.render"]?.fraction ?? 0) - 0.5) < 0.001)
+
+    service.isEnabled = false
+    #expect(!service.isPolling)
+    #expect(service.reports["app:com.example.render"] == nil)
+}

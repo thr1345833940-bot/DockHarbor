@@ -35,7 +35,7 @@
 "Add apps from All Apps or use the desktop menu." = "모든 앱 또는 데스크탑 메뉴에서 앱을 추가하세요.";
 "Add to Desktop" = "데스크탑에 추가";
 "Add to Medium Apps" = "가끔 쓰는 앱에 추가";
-"Align icons" = "아이콘 정렬";
+"All" = "전체";
 "All Apps" = "모든 앱";
 "All Displays" = "모든 디스플레이";
 "Also list System Settings, folders and power actions" = "시스템 설정, 폴더 및 전원 동작도 표시";
@@ -60,7 +60,6 @@
 "Auto-hide" = "자동 가리기";
 "Auto-hide the Bar" = "막대 자동 가리기";
 "Badges" = "배지";
-"Behaviour" = "동작";
 "Big" = "크게";
 "Books" = "도서";
 "Bottom" = "아래";
@@ -91,6 +90,7 @@
 "Custom" = "사용자 설정";
 "Custom Colour" = "사용자 설정 색상";
 "Custom Icons Folder…" = "사용자 설정 아이콘 폴더…";
+"Custom badge and progress commands are configured in badges.json and progress.json inside the configuration folder." = "사용자 지정 배지 및 진행률 명령은 구성 폴더의 badges.json과 progress.json에서 설정합니다.";
 "Custom Shortcut" = "사용자 설정 단축키";
 "Custom shortcut" = "사용자 설정 단축키";
 "Dark" = "다크";
@@ -145,7 +145,7 @@
 "Export Desktop Layout" = "데스크탑 레이아웃 내보내기";
 "Export Layout…" = "레이아웃 내보내기…";
 "Export Settings…" = "설정 내보내기…";
-"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the System Dock tab, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "설정 내보내기는 하나의 파일에 저장되어 다른 Mac에 가져올 수 있습니다. 가져오기 또는 초기화는 시스템 Dock 설정, 고정 항목, 이름, 아이콘, 배지 및 진행 소스를 변경하지 않습니다.\n\n레이아웃은 고정 항목, 이름, 스택 순서를 포함하며 가져오면 기존 고정 항목을 대체합니다. 앱은 식별 정보로, 홈의 파일과 폴더는 상대 위치로 찾습니다. 없는 항목은 제외하고 알려줍니다.";
+"Export saves your settings as one file, to keep or to take to another Mac, and Import reads one back. Neither importing nor restoring defaults changes the system Dock settings, or anything kept in a file of its own: pinned items, names, icons, and badge and progress sources.\n\nThe layout is what you have pinned, with the names and stack order you gave it. Importing one replaces what is pinned now. Apps are found by what they are rather than where, and folders and files in your home folder by where they sit in it, so a layout from another Mac finds them here; anything that is not here is left out, and you are told what." = "설정 내보내기는 하나의 파일에 저장되어 다른 Mac에 가져올 수 있습니다. 가져오기 또는 초기화는 시스템 Dock 설정, 고정 항목, 이름, 아이콘, 배지 및 진행 소스를 변경하지 않습니다.\n\n레이아웃은 고정 항목, 이름, 스택 순서를 포함하며 가져오면 기존 고정 항목을 대체합니다. 앱은 식별 정보로, 홈의 파일과 폴더는 상대 위치로 찾습니다. 없는 항목은 제외하고 알려줍니다.";
 "External disks, disk images and servers, beside the Trash, with Eject in their menu." = "외장 디스크, 디스크 이미지 및 서버를 휴지통 옆에 표시하고 메뉴에서 추출할 수 있습니다.";
 "Familiar from other launchers. Replaces ⌥Space's non-breaking space." = "다른 런처와 같은 방식입니다. ⌥Space의 줄바꿈 없는 공백을 대체합니다.";
 "Favourites" = "즐겨찾기";
@@ -156,6 +156,9 @@
 "Finder, Mail and other apps that keep running after their last window closes lose their running indicator until they open one again. Hidden running apps move to the Hidden Apps menu at the end of the bar. The app you are using is always marked. Windows on another desktop cannot be seen from this one, so an app whose windows are all elsewhere goes unmarked until you switch to it." = "Finder, Mail 등 마지막 윈도우를 닫은 뒤에도 실행 상태를 유지하는 앱은 새 윈도우를 열 때까지 실행 표시가 사라집니다. 가려진 실행 중 앱은 막대 끝의 ‘가려진 앱’ 메뉴로 이동합니다. 현재 사용 중인 앱은 항상 표시됩니다. 다른 데스크탑의 윈도우는 이 데스크탑에서 볼 수 없으므로 전환하기 전까지 표시가 꺼집니다.";
 "Fit to Icons" = "아이콘에 맞추기";
 "Folder Size" = "폴더 크기";
+"Small · 1×1" = "소 · 1×1";
+"Medium · 2×1" = "중 · 2×1";
+"Large · 2×2" = "대 · 2×2";
 "Folders" = "폴더";
 "Food & Drink" = "음식 및 음료";
 "Force Eject" = "강제 추출";
@@ -166,7 +169,6 @@
 "Full Screen" = "전체 화면";
 "Full Width" = "전체 너비";
 "Games" = "게임";
-"General" = "일반";
 "Give each window its own button" = "윈도우마다 버튼 표시";
 "Gives the bar the shape of one of its designs, as the tiles in Settings do." = "설정에서 선택하는 디자인과 같은 모양으로 막대를 변경합니다.";
 "Granted" = "허용됨";
@@ -191,7 +193,6 @@
 "How rounded the bar's corners are." = "막대 모서리의 둥근 정도를 조절합니다.";
 "Icon padding" = "아이콘 여백";
 "Icon spacing" = "아이콘 간격";
-"Icons" = "아이콘";
 "Icons Only" = "아이콘만";
 "Icons with Labels" = "레이블이 있는 아이콘";
 "Import Desktop Layout" = "데스크탑 레이아웃 가져오기";
@@ -344,7 +345,6 @@
 "Right-click an app for Open Recent. Without this, DockHarbor reads the app's own File ▸ Open Recent menu, which needs the app running and Accessibility. The Dock's lists have every app, running or not, but macOS keeps them behind Full Disk Access — which lets DockHarbor read any file you can. Nothing else in DockHarbor needs it except an exact count of the Trash." = "앱을 우클릭하여 최근 사용 항목을 엽니다. 이 설정이 없으면 실행 중인 앱의 파일 ▸ 최근 사용 열기 메뉴를 손쉬운 사용으로 읽습니다. macOS Dock 목록은 모든 앱을 포함하지만 전체 디스크 접근 권한이 필요하며, 사용자가 접근 가능한 파일을 읽을 수 있습니다. 이 권한의 다른 용도는 정확한 휴지통 항목 수를 확인하는 것뿐입니다.";
 "Rows" = "행";
 "Sampled only while the keys are down. An app's helper processes count towards it; Safari's tabs cannot, because macOS gives them to launchd rather than to Safari." = "키를 누르는 동안만 측정합니다. 보조 프로세스는 포함되지만 Safari 탭은 macOS가 launchd에 할당하므로 포함되지 않습니다.";
-"Scale" = "크기 비율";
 "Scroll on an app to step through its windows" = "앱에서 스크롤하여 윈도우 전환";
 "Search %@" = "%@ 검색";
 "Separators only show while the order is As Arranged." = "구분선은 수동 정렬에서만 표시됩니다.";
@@ -510,3 +510,55 @@
 "Items will be moved to the Trash so you can restore them later." = "항목은 휴지통으로 이동되므로 나중에 복원할 수 있습니다.";
 "Select All" = "모두 선택";
 "Deselect All" = "선택 해제";
+
+"Review before removing" = "제거 전에 관련성을 확인하세요";
+
+"Appearance & Layout" = "모양 및 레이아웃";
+
+"Bar Contents" = "막대 콘텐츠";
+
+"Windows & Interaction" = "윈도우 및 상호작용";
+
+"Displays & Full Screen" = "디스플레이 및 전체 화면";
+
+"Launcher" = "런처";
+
+"General & System" = "일반 및 시스템";
+
+"Bar Height" = "막대 높이";
+
+"Bar Width" = "막대 너비";
+
+"Button Style" = "버튼 스타일";
+
+"Alignment" = "정렬";
+
+"More Information" = "추가 정보";
+
+"Windows" = "윈도우";
+
+"Display Override" = "디스플레이 재정의";
+
+"Overridden" = "재정의됨";
+
+"Advanced Configuration" = "고급 구성";
+
+"Application Scan Folders" = "앱 검색 폴더";
+
+"Configuration Folder" = "구성 폴더";
+
+"Supports window lists, window clearance, full-screen detection, the right Command shortcut, badges and attention highlights." = "윈도우 목록, 겹침 방지, 전체 화면 감지, 오른쪽 Command 단축키, 배지 및 주의 강조에 사용합니다.";
+
+"Control Finder" = "Finder 제어";
+
+"Needed only to empty the Trash." = "휴지통 비우기에만 필요합니다.";
+
+"Accessibility" = "손쉬운 사용";
+
+"Screen Recording" = "화면 기록";
+
+"Needed only to preview a window on hover." = "마우스를 올렸을 때 윈도우 미리보기에만 필요합니다.";
+
+"Full Disk Access" = "전체 디스크 접근 권한";
+
+"Needed only for full recent-document lists and an exact Trash count." = "전체 최근 문서 목록과 정확한 휴지통 항목 수에만 필요합니다.";
