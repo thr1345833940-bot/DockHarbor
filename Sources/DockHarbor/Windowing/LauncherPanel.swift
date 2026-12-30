@@ -11,6 +11,14 @@ import AppKit
 /// activated deliberately by the controller instead, and the previously frontmost app is put back
 /// in front when the launcher closes without launching anything.
 final class LauncherPanel: NSPanel {
+    var onCancel: (() -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+           onCancel?() == true { return }
+        super.sendEvent(event)
+    }
+
     init() {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 400),

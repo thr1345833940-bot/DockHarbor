@@ -1,3 +1,4 @@
+import HarborToolboxKit
 import AppKit
 
 @MainActor
@@ -19,6 +20,7 @@ final class ItemView: NSView {
     var item: DockItem { didSet { if item != oldValue { needsDisplay = true } } }
     var edge: BarEdge { didSet { if edge != oldValue { needsDisplay = true } } }
     var metrics: BarMetrics { didSet { if metrics != oldValue { needsDisplay = true } } }
+    var toolboxIndicator: ToolboxIndicator = .idle { didSet { if toolboxIndicator != oldValue { needsDisplay = true } } }
     var icon: NSImage? { didSet { if icon !== oldValue { needsDisplay = true } } }
     var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
     private var scrollStep = ScrollStep()
@@ -189,6 +191,17 @@ final class ItemView: NSView {
         if showsLabel { drawLabel() }
         drawIndicator()
         drawBadge()
+        if item.isAppsMenu, toolboxIndicator != .idle {
+            let color: NSColor = switch toolboxIndicator {
+            case .running: .systemGreen
+            case .attention: .systemOrange
+            case .failed: .systemRed
+            case .idle: .clear
+            }
+            let rect = NSRect(x: max(bounds.minX, iconRect.maxX - 4), y: max(bounds.minY, iconRect.maxY - 5), width: 6, height: 6)
+            color.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
         drawWindowGroupCount()
         if let activity { drawActivity(activity) }
         if let slotNumber { drawSlotNumber(slotNumber) }

@@ -12,8 +12,8 @@ enum ActivationPolicy {
         /// anyway, which sends the reopen event the Dock sends — that is what makes an app with no
         /// windows produce one.
         case reopen
-        /// Running and in front of you, with windows: step to the next one, or hide it if there is
-        /// only the one.
+        /// Running and in front of you, with windows: step to the next one, or keep the app
+        /// active if another window cannot be reached. Single-window toggling is handled by press.
         case cycleOrHide
     }
 

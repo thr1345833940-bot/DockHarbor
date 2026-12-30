@@ -58,7 +58,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: true)
     model.setWindows([pid: [w1Focused, w2Normal]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, windowCount: 2, pid: pid))
     #expect(toggled.isEmpty)
     #expect(cycled.count == 1 && cycled[0].0 == pid && cycled[0].1 == 1)
     #expect(opened.isEmpty)
@@ -67,7 +67,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: true)
     model.setWindows([pid: [w1Focused]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, windowCount: 1, pid: pid))
     #expect(toggled == [w1Focused])
     #expect(cycled.isEmpty)
     #expect(opened.isEmpty)
@@ -77,7 +77,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     snapshot = .init(pid: pid, isActive: false)
     toggleShouldSucceed = false
     model.setWindows([pid: [w2Normal]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, windowCount: 1, pid: pid))
     #expect(toggled == [w2Normal])
     #expect(opened == [appURL])
 
@@ -85,7 +85,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: false)
     model.setWindows([pid: [w1Focused, w2Normal]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, windowCount: 2, pid: pid))
     #expect(toggled.isEmpty)
     #expect(cycled.isEmpty)
     #expect(opened == [appURL])
@@ -94,7 +94,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: true)
     model.setWindows([pid: [w1Min, w2Min]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, windowCount: 2, pid: pid))
     #expect(toggled.isEmpty)
     #expect(cycled.isEmpty)
     #expect(opened == [appURL])
@@ -103,7 +103,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: false)
     model.setWindows([pid: [w1Min]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, windowCount: 1, pid: pid))
     #expect(toggled == [w1Min])
     #expect(opened.isEmpty)
 
@@ -111,7 +111,7 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     reset()
     snapshot = .init(pid: pid, isActive: false, isHidden: true)
     model.setWindows([pid: [w1Focused, w2Normal]])
-    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, pid: pid))
+    model.press(DockItem(kind: .app(ref), isRunning: true, isFrontmost: false, windowCount: 2, pid: pid))
     #expect(unhidden == [pid])
     #expect(opened == [appURL])
 
@@ -175,24 +175,118 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
 }
 
 @Test func axRaiseFailureFallsBackToAXMainAttributeForSameProcessSwitching() {
+    for (raiseResult, mainResult) in [
+        (AXError.success, AXError.success),
+        (.actionUnsupported, .success),
+        (.failure, .cannotComplete)
+    ] {
+        var mainCalls = 0
+        var foregroundRequests: [Bool] = []
+        let handled = WindowService.performWindowActivation(
+            performRaise: { raiseResult },
+            setMain: { mainCalls += 1; return mainResult },
+            bringForward: { foregroundRequests.append($0) })
+        #expect(handled)
+        #expect(mainCalls == (raiseResult == .success ? 0 : 1))
+        #expect(foregroundRequests == [raiseResult == .success])
+    }
+}
+
+@MainActor
+@Test func doubleAXFailureStillHandlesWindowPressWithoutAnotherOpenRequest() {
+    let (model, running, dir) = makeIsolatedModel(separateWindows: true)
+    defer {
+        running.stop()
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let pid: pid_t = 42_003
+    let ref = AppRef(bundleID: "test.custom-chrome", url: URL(fileURLWithPath: "/Applications/Example.app"), name: "Example")
+    let window = DockHarbor.WindowRef(pid: pid, title: "Custom", isMinimized: false, stableID: 7)
+    var opened: [URL] = []
+    var frontRequests: [Bool] = []
     var mainCalls = 0
-    let succeeded = WindowService.performAXRaiseOrMain(
-        performRaise: { .success },
-        setMain: { mainCalls += 1; return .success })
-    #expect(succeeded == true)
-    #expect(mainCalls == 0)
+    model.appStateOverride = { _, _ in .init(pid: pid, isActive: false) }
+    model.openURLOverride = { opened.append($0) }
+    model.toggleWindow = { target in
+        #expect(target == window)
+        return WindowService.performWindowActivation(
+            performRaise: { .actionUnsupported },
+            setMain: { mainCalls += 1; return .cannotComplete },
+            bringForward: { frontRequests.append($0) })
+    }
+    model.press(DockItem(kind: .window(ref, window), isRunning: true, windowCount: 1, pid: pid))
+    #expect(mainCalls == 1)
+    #expect(frontRequests == [false])
+    #expect(opened.isEmpty)
+}
 
-    var fallbackCalls = 0
-    let unsupported = WindowService.performAXRaiseOrMain(
-        performRaise: { .actionUnsupported },
-        setMain: { fallbackCalls += 1; return .success })
-    #expect(unsupported == false)
-    #expect(fallbackCalls == 1)
+@MainActor
+@Test func groupedAppWithAnUnreachableFullScreenWindowNeverTogglesItsOnlyReachableWindow() {
+    let (model, running, dir) = makeIsolatedModel(separateWindows: false)
+    defer {
+        running.stop()
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let pid: pid_t = 42_004
+    let ref = AppRef(bundleID: "test.offspace", url: URL(fileURLWithPath: "/Applications/Example.app"), name: "Example")
+    let focused = DockHarbor.WindowRef(pid: pid, title: "Visible", isMinimized: false, isFocused: true, stableID: 1)
+    var toggles = 0
+    var cycles = 0
+    var reopens: [URL] = []
+    var processActivations: [Bool] = []
+    model.appStateOverride = { _, _ in .init(pid: pid, isActive: true) }
+    model.toggleWindow = { _ in toggles += 1; return true }
+    model.cycleWindows = { _, _ in cycles += 1; return false }
+    model.activateProcessOverride = { targetPID, yielding in
+        #expect(targetPID == pid)
+        processActivations.append(yielding)
+    }
+    model.openURLOverride = { reopens.append($0) }
+    model.setWindows([pid: [focused]])
+    model.setOffSpaceWindows([pid: 1])
+    let item = DockItem(kind: .app(ref), isRunning: true, isFrontmost: true, windowCount: 2, pid: pid)
+    model.press(item)
+    #expect(toggles == 0)
+    #expect(cycles == 1)
+    #expect(processActivations == [false])
+    #expect(reopens.isEmpty)
 
-    var failureCalls = 0
-    let failed = WindowService.performAXRaiseOrMain(
-        performRaise: { .failure },
-        setMain: { failureCalls += 1; return .cannotComplete })
-    #expect(failed == false)
-    #expect(failureCalls == 1)
+    // A stale cell may still have the old count, but the current Space count also guards it.
+    var stale = item
+    stale.windowCount = 1
+    model.press(stale)
+    #expect(toggles == 0)
+    #expect(cycles == 2)
+}
+
+@MainActor
+@Test func explicitSecondAppCopyUsesProcessActivationForAppAndWindowFallback() {
+    let (model, running, dir) = makeIsolatedModel(separateWindows: false)
+    defer {
+        running.stop()
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let pid: pid_t = 42_005
+    let ref = AppRef(bundleID: "test.multiple-copies", url: URL(fileURLWithPath: "/Applications/Example.app"), name: "Example")
+    var activationPIDs: [pid_t] = []
+    var opens: [URL] = []
+    model.appStateOverride = { _, instance in
+        #expect(instance == pid)
+        return .init(pid: pid, isActive: false)
+    }
+    model.activateProcessOverride = { targetPID, yielding in
+        #expect(yielding)
+        activationPIDs.append(targetPID)
+    }
+    model.openURLOverride = { opens.append($0) }
+    let item = DockItem(kind: .app(ref), isRunning: true, windowCount: 2, pid: pid, instance: pid)
+    model.press(item)
+    let window = DockHarbor.WindowRef(pid: pid, title: "Copy", isMinimized: false, stableID: 8)
+    let windowItem = DockItem(kind: .window(ref, window), isRunning: true, windowCount: 1, pid: pid, instance: pid)
+    model.toggleWindow = { _ in false }
+    model.raiseWindow = { _ in false }
+    model.press(windowItem)
+    model.activate(windowItem)
+    #expect(activationPIDs == [pid, pid, pid])
+    #expect(opens.isEmpty)
 }

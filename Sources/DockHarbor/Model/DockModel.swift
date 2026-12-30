@@ -73,7 +73,15 @@ final class DockModel {
     var appStateOverride: ((AppRef, pid_t?) -> AppActivationSnapshot?)?
     var openURLOverride: ((URL) -> Void)?
     var unhideOverride: ((pid_t) -> Void)?
-    var activateFallbackOverride: ((pid_t) -> Void)?
+    /// Records activation of a specific process (including another copy of the same bundle).
+    var activateProcessOverride: ((pid_t, Bool) -> Void)?
+
+    private struct ActivationTarget {
+        var snapshot: () -> AppActivationSnapshot
+        var unhide: () -> Void
+        /// The argument requests yielding activation before activating a specific app copy.
+        var activate: (Bool) -> Void
+    }
 
     /// Bundle ID reserved for badging the Trash from `badges.json`.
     static let trashBadgeKey = "trash"
@@ -713,22 +721,15 @@ final class DockModel {
         onActivationIntent?()
         if case .window(let ref, let window) = item.kind {
             if window.isReachable && toggleWindow?(window) == true { return }
-            if let override = appStateOverride {
-                if let snap = override(ref, item.instance ?? window.pid), !snap.isTerminated {
-                    if snap.isHidden { unhideOverride?(snap.pid) }
-                    open(ref.url)
-                }
-                return
-            }
-            if let app = runningApp(ref, instance: item.instance ?? window.pid), !app.isTerminated {
-                if app.isHidden { app.unhide() }
-                bringForward(ref, copy: item.instance == nil ? nil : app)
-            }
+            restoreWindowApp(ref, pid: window.pid, instance: item.instance)
             return
         }
         if item.isApp, let pid = item.pid {
             let windows = windowsByPID[pid] ?? []
-            if windows.count == 1, let target = windows.first,
+            // A full-screen window on another Space may be counted but have no AX handle.
+            // Never minimize the only reachable window if this app is known to have others.
+            let total = max(item.windowCount, windows.count + unreachableCount(pid: pid, windows: windows))
+            if total == 1, windows.count == 1, let target = windows.first,
                target.isReachable, toggleWindow?(target) == true {
                 return
             }
@@ -747,17 +748,7 @@ final class DockModel {
             NSWorkspace.shared.open(volume.url)
         case .window(let ref, let window):
             if window.isReachable, raiseWindow?(window) == true { return }
-            if let override = appStateOverride {
-                if let snap = override(ref, item.instance ?? window.pid), !snap.isTerminated {
-                    if snap.isHidden { unhideOverride?(snap.pid) }
-                    open(ref.url)
-                }
-                return
-            }
-            if let app = runningApp(ref, instance: item.instance ?? window.pid), !app.isTerminated {
-                if app.isHidden { app.unhide() }
-                bringForward(ref, copy: item.instance == nil ? nil : app)
-            }
+            restoreWindowApp(ref, pid: window.pid, instance: item.instance)
         case .trash:
             NSWorkspace.shared.open(Trash.url)
         case .clock:
@@ -829,54 +820,69 @@ final class DockModel {
         open(URL(fileURLWithPath: "/System/Applications/Calendar.app"))
     }
 
-    private func activateApp(_ ref: AppRef, instance: pid_t? = nil) {
+    /// Resolve system state and effects at the boundary. Tests supply the same target interface
+    /// without asking LaunchServices or activating an actual desktop application.
+    private func activationTarget(_ ref: AppRef, instance: pid_t?) -> ActivationTarget? {
         if let override = appStateOverride {
-            let snap = override(ref, instance)
-            if snap?.isHidden == true, let pid = snap?.pid { unhideOverride?(pid) }
-            let visible: Int? = snap.flatMap { current in
-                guard hasWindowInformation?() == true else { return nil }
-                return (windowsByPID[current.pid] ?? []).count { !$0.isMinimized }
-            }
-            let decision = ActivationPolicy.decide(
-                isRunning: snap != nil && snap?.isTerminated == false,
-                isActive: snap?.isActive ?? false,
-                visibleWindows: visible)
-            switch decision {
-            case .launch, .reopen:
-                open(ref.url)
-            case .cycleOrHide:
-                guard let snap else { return }
-                if cycleWindows?(snap.pid, 1) != true {
-                    activateFallbackOverride?(snap.pid)
-                }
-            }
-            return
+            guard let snapshot = override(ref, instance) else { return nil }
+            return ActivationTarget(
+                snapshot: { snapshot },
+                unhide: { [weak self] in self?.unhideOverride?(snapshot.pid) },
+                activate: { [weak self] yielding in self?.activateProcessOverride?(snapshot.pid, yielding) })
         }
+        guard let app = runningApp(ref, instance: instance) else { return nil }
+        return ActivationTarget(
+            snapshot: {
+                AppActivationSnapshot(pid: app.processIdentifier, isActive: app.isActive,
+                                      isHidden: app.isHidden, isTerminated: app.isTerminated)
+            },
+            unhide: { app.unhide() },
+            activate: { yielding in
+                if yielding { NSApplication.shared.yieldActivation(to: app) }
+                app.activate()
+            })
+    }
 
-        let app = runningApp(ref, instance: instance)
-        if app?.isHidden == true { app?.unhide() }
+    private func restoreWindowApp(_ ref: AppRef, pid: pid_t, instance: pid_t?) {
+        guard let target = activationTarget(ref, instance: instance ?? pid),
+              !target.snapshot().isTerminated else { return }
+        if target.snapshot().isHidden { target.unhide() }
+        forwardActivation(ref, instance: instance, target: target)
+    }
 
+    private func forwardActivation(_ ref: AppRef, instance: pid_t?, target: ActivationTarget?) {
+        // LaunchServices reopens the first copy. A specific second copy must be activated by PID.
+        if instance != nil, let target {
+            if !target.snapshot().isTerminated { target.activate(true) }
+        } else {
+            open(ref.url)
+        }
+    }
+
+    private func activateApp(_ ref: AppRef, instance: pid_t? = nil) {
+        let target = activationTarget(ref, instance: instance)
+        if target?.snapshot().isHidden == true { target?.unhide() }
+        let snapshot = target?.snapshot()
         let decision = ActivationPolicy.decide(
-            isRunning: app != nil,
-            isActive: app?.isActive ?? false,
-            visibleWindows: visibleWindowCount(for: app))
+            isRunning: snapshot != nil && snapshot?.isTerminated == false,
+            isActive: snapshot?.isActive ?? false,
+            visibleWindows: snapshot.flatMap { visibleWindowCount(for: $0.pid) })
 
         switch decision {
         case .launch, .reopen:
-            bringForward(ref, copy: instance == nil ? nil : app)
+            forwardActivation(ref, instance: instance, target: target)
         case .cycleOrHide:
-            guard let app else { return }
-            // Several windows open: step to the next one. With one window, keep the active app in
-            // front; hiding on a second click makes a double-click silently lose the very window
-            // the user was trying to reach. Hiding remains an explicit Option-click action.
-            if cycleWindows?(app.processIdentifier, 1) != true { app.activate() }
+            guard let target, let snapshot else { return }
+            // Cycle the foreground app; if no other target is reachable, keep it in front.
+            if cycleWindows?(snapshot.pid, 1) != true { target.activate(false) }
         }
     }
 
     /// Windows that are actually on screen, or nil when we cannot tell.
-    private func visibleWindowCount(for app: NSRunningApplication?) -> Int? {
-        guard let app, hasWindowInformation?() == true else { return nil }
-        return (windowsByPID[app.processIdentifier] ?? []).count { !$0.isMinimized }
+    private func visibleWindowCount(for pid: pid_t) -> Int? {
+        guard hasWindowInformation?() == true else { return nil }
+        let windows = windowsByPID[pid] ?? []
+        return windows.count { !$0.isMinimized } + unreachableCount(pid: pid, windows: windows)
     }
 
     /// `open(_:)` for an app's first copy, and the process itself for any other.

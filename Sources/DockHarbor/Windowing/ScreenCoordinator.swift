@@ -1,3 +1,4 @@
+import HarborToolboxKit
 import AppKit
 
 /// Creates and tears down one bar per target screen, and keeps them correct across display changes.
@@ -16,6 +17,7 @@ final class ScreenCoordinator {
     /// What the bars are currently annotating their cells with, if anything.
     private(set) var overlay: BarOverlay?
     private(set) var activity: [pid_t: ActivitySample] = [:]
+    private var toolboxIndicator: ToolboxIndicator = .idle
     private(set) var progress: [String: ProgressReport] = [:]
     private var coveringParkedDock = false
     private var lastObstacles: [CGDirectDisplayID: DisplayBarObstacle] = [:]
@@ -115,6 +117,7 @@ final class ScreenCoordinator {
             controller.content.activity = activity
             controller.content.overlay = overlay
             controller.content.progress = progress
+            controller.content.toolboxIndicator = toolboxIndicator
         }
 
         for (id, controller) in controllers where !seen.contains(id) {
@@ -147,6 +150,12 @@ final class ScreenCoordinator {
     /// with — so this is a redraw rather than a `sync`.
     func rebuildIcons() {
         for controller in controllers.values { controller.content.reloadIcons() }
+    }
+
+    func setToolboxIndicator(_ indicator: ToolboxIndicator) {
+        guard indicator != toolboxIndicator else { return }
+        toolboxIndicator = indicator
+        for controller in controllers.values { controller.content.toolboxIndicator = indicator }
     }
 
     func setProgress(_ progress: [String: ProgressReport]) {

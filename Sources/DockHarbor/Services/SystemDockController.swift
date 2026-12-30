@@ -14,6 +14,7 @@ final class SystemDockController {
     private var lastRequest: Request?
 
     var onDockRestart: (() -> Void)?
+    var onTerminationRequested: (() -> Void)?
 
     private(set) var isEnabled = false
 
@@ -124,7 +125,8 @@ final class SystemDockController {
             source.setEventHandler { [weak self] in
                 MainActor.assumeIsolated {
                     self?.restoreNow()
-                    exit(0)
+                    if let terminate = self?.onTerminationRequested { terminate() }
+                    else { exit(0) }
                 }
             }
             source.resume()

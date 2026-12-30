@@ -33,6 +33,8 @@ final class GlobalHotKey {
     /// Ids macOS refused.
     private var failed: Set<UInt32> = []
     private var handlerRef: EventHandlerRef?
+    private var toolboxIDs: [String: UInt32] = [:]
+    private var nextToolboxID: UInt32 = 1000
 
     /// The roles whose registration failed, for the preferences to report.
     ///
@@ -45,7 +47,7 @@ final class GlobalHotKey {
         if failed.contains(GlobalHotKey.revealID) { roles.insert(.reveal) }
         if failed.contains(GlobalHotKey.appsMenuID) { roles.insert(.appsMenu) }
         if failed.contains(GlobalHotKey.focusID) { roles.insert(.focus) }
-        if failed.contains(where: { $0 >= GlobalHotKey.slotID(0) }) { roles.insert(.slots) }
+        if failed.contains(where: { $0 >= GlobalHotKey.slotID(0) && $0 < GlobalHotKey.slotID(Self.slotCount) }) { roles.insert(.slots) }
         return roles
     }
 
@@ -79,6 +81,31 @@ final class GlobalHotKey {
             let combination = modifiers.map { KeyCombination(keyCode: keyCode, modifiers: $0) }
             set(id: GlobalHotKey.slotID(index), to: combination) { action(index) }
         }
+    }
+
+    /// Release only registrations that would block an updated core shortcut before reapplying
+    /// the bar's shortcuts. The core roles retain priority when settings are edited on disk.
+    func releaseToolboxConflicts(with reserved: Set<KeyCombination>) {
+        for id in toolboxIDs.values {
+            if let key = registered[id], reserved.contains(key) { unregister(id: id) }
+        }
+    }
+
+    func setToolbox(_ combinations: [String: KeyCombination], action: @escaping (String) -> Void) -> Set<String> {
+        // Free all removed or changed bindings first, including swaps between two tools.
+        for (tool, id) in toolboxIDs {
+            if let combination = combinations[tool], registered[id] == combination { continue }
+            unregister(id: id)
+        }
+        for (tool, combination) in combinations.sorted(by: { $0.key < $1.key }) {
+            let id: UInt32
+            if let existing = toolboxIDs[tool] { id = existing }
+            else { id = nextToolboxID; nextToolboxID += 1; toolboxIDs[tool] = id }
+            set(id: id, to: combination) { action(tool) }
+        }
+        return Set(combinations.keys.filter { tool in
+            toolboxIDs[tool].map { failed.contains($0) } ?? true
+        })
     }
 
     func unregisterAll() {
@@ -157,7 +184,7 @@ private func hotKeyEventHandler(
         nil,
         &fired
     )
-    guard status == noErr else { return noErr }
+    guard status == noErr, fired.signature == OSType(0x4150_4252) else { return noErr }
     let id = fired.id
     DispatchQueue.main.async { hotKeyActions[id]?() }
     return noErr

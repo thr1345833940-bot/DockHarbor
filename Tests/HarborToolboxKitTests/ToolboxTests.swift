@@ -1,0 +1,272 @@
+import Foundation
+import Testing
+import CoreGraphics
+@testable import HarborToolboxKit
+
+private func tempDirectory() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("harbor-toolbox-" + UUID().uuidString)
+}
+
+private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (ToolProcessSnapshot) -> Bool) async throws -> ToolProcessSnapshot {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while ContinuousClock.now < deadline {
+        if let snapshot = engine.snapshots(logFor: id)[id], predicate(snapshot) { return snapshot }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    return try #require(engine.snapshots(logFor: id)[id], "Tool did not publish state")
+}
+
+@Test func manifestDefaultsAndArgumentBoundaries() throws {
+    let data = Data(#"{"id":"rclone-rcd","title":"Rclone","executable":"rclone","lifecycle":"service","args":["rcd","--rc-addr","127.0.0.1:5572"]}"#.utf8)
+    var manifest = try JSONDecoder().decode(CLIToolManifest.self, from: data)
+    #expect(manifest.persistence == "tiedToApp")
+    #expect(manifest.restartPolicy == .never)
+    manifest.parameters = [.init(id: "text", title: "Input", kind: .text, argument: "--value")]
+    #expect(manifest.arguments(values: ["text": "a b; echo x"]).suffix(2) == ["--value", "a b; echo x"])
+    manifest.id = "../escape"
+    #expect(throws: (any Error).self) { try manifest.validate() }
+}
+
+@Test func boundedLogRetainsRecentLinesAndBytes() {
+    var log = BoundedLog(byteLimit: 32, lineLimit: 3)
+    log.append(Data("one\ntwo\nthree\nfour\nfive\n".utf8))
+    #expect(log.text == "three\nfour\nfive\n")
+    log.append(Data(String(repeating: "x", count: 100).utf8))
+    #expect(log.bytes.count == 32)
+}
+
+@MainActor
+@Test func discreteScrollReversesAxesButNeverContinuousScroll() throws {
+    let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: -2, wheel3: 0))
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+    InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
+    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
+    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == 2)
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
+    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
+}
+
+@Test func oneShotCollectsBothStreamsAndPreservesArgv() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    let tool = CLIToolManifest(id: "one", title: "One", executable: "/bin/sh")
+    engine.start(tool, arguments: ["-c", "printf '%s' \"$1\"; printf err >&2", "sample", "a b; x"], path: "/usr/bin:/bin")
+    let result = try await waitFor(engine, id: tool.id) { !$0.state.active }
+    #expect(result.state == .completed)
+    #expect(result.stdout == "a b; x")
+    #expect(result.log.contains("err"))
+    #expect(result.exitCode == 0)
+}
+
+@Test func serviceHasSingleInstanceAndStopsProcessGroup() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    var tool = CLIToolManifest(id: "service", title: "Service", executable: "/bin/sh")
+    tool.lifecycle = .service
+    tool.readyPattern = "ready"
+    let marker = directory.appendingPathComponent("survived")
+    engine.start(tool, arguments: ["-c", "printf rea; sleep .05; printf 'dy\\n'; (trap '' TERM; sleep 2; touch \"$1\") & wait", "test", marker.path], path: "/usr/bin:/bin")
+    let active = try await waitFor(engine, id: tool.id) { $0.state == .ready }
+    #expect(active.state == .ready)
+    engine.start(tool, arguments: ["-c", "exit 42"], path: "/usr/bin:/bin")
+    #expect(engine.snapshots()[tool.id]?.pid == active.pid)
+    engine.stop(tool.id)
+    let stopped = try await waitFor(engine, id: tool.id) { !$0.state.active }
+    #expect(stopped.state == .stopped)
+    try await Task.sleep(for: .seconds(2))
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func timeoutAndFastExitDoNotLeaveActiveRecords() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    var tool = CLIToolManifest(id: "timeout", title: "Timeout", executable: "/bin/sleep")
+    tool.timeout = 0.1
+    engine.start(tool, arguments: ["10"], path: "/usr/bin:/bin")
+    let result = try await waitFor(engine, id: tool.id) { !$0.state.active }
+    #expect(result.state == .crashed)
+    #expect(result.pid == nil)
+    for i in 0..<8 {
+        var fast = tool
+        fast.id = "fast-\(i)"
+        fast.executable = "/usr/bin/true"
+        fast.timeout = 10
+        engine.start(fast, arguments: [], path: "/usr/bin:/bin")
+        let done = try await waitFor(engine, id: fast.id) { !$0.state.active }
+        #expect(done.state == .completed)
+    }
+}
+
+@Test func registryRejectsTraversalAndRetainsLastValidFileOnMalformedEdit() async throws {
+    let path = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: path) }
+    try await MainActor.run {
+        let registry = ToolboxRegistry(root: path)
+        let tool = CLIToolManifest(id: "valid", title: "Tool", executable: "/usr/bin/true")
+        try registry.save(tool)
+        #expect(registry.load() == [tool])
+        try Data("invalid".utf8).write(to: registry.directory.appendingPathComponent("valid.json"))
+        #expect(registry.load(previous: [tool]) == [tool])
+    }
+}
+
+@Test func ptyHasControllingTerminalAndAcceptsInput() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // SwiftPM builds the host executable alongside the test bundle.
+    var folder = Bundle.main.bundleURL
+    var helper: URL?
+    for _ in 0..<6 {
+        let candidate = folder.appendingPathComponent("DockHarbor")
+        if FileManager.default.isExecutableFile(atPath: candidate.path),
+           !candidate.hasDirectoryPath { helper = candidate; break }
+        folder.deleteLastPathComponent()
+    }
+    if helper == nil {
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let candidate = repository.appendingPathComponent(".build/out/Products/Debug/DockHarbor")
+        if FileManager.default.isExecutableFile(atPath: candidate.path) { helper = candidate }
+    }
+    let executable = try #require(helper)
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: executable)
+    var tool = CLIToolManifest(id: "pty", title: "PTY", executable: "/bin/sh")
+    tool.lifecycle = .pty
+    tool.readyPattern = "terminal-ready"
+    engine.start(tool, arguments: ["-c", "test -t 0 && test -t 1 && test -r /dev/tty || exit 4; echo terminal-ready; read line; echo received:\"$line\""], path: "/usr/bin:/bin")
+    let ready = try await waitFor(engine, id: tool.id) { $0.state == .ready || !$0.state.active }
+    #expect(ready.state == .ready)
+    engine.send("hello terminal\n", to: tool.id)
+    let result = try await waitFor(engine, id: tool.id) { !$0.state.active }
+    #expect(result.state == .completed)
+    #expect(result.log.contains("received:hello terminal"))
+}
+
+@Test func shutdownWaitsForRunningServicesAndDisablesRestart() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    var tool = CLIToolManifest(id: "shutdown", title: "Shutdown", executable: "/bin/sleep")
+    tool.lifecycle = .service
+    tool.restartPolicy = .onFailure
+    engine.start(tool, arguments: ["30"], path: "/usr/bin:/bin")
+    let running = try await waitFor(engine, id: tool.id) { $0.state == .running }
+    #expect(running.state == .running)
+    await withCheckedContinuation { continuation in
+        engine.shutdown { continuation.resume() }
+    }
+    #expect(engine.snapshots()[tool.id]?.state == .stopped)
+    #expect(engine.snapshots()[tool.id]?.pid == nil)
+}
+
+@Test func manualRestartUsesEditedConfigurationAndDoesNotOverlap() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    var tool = CLIToolManifest(id: "restart", title: "Old", executable: "/bin/sleep")
+    tool.lifecycle = .service
+    engine.start(tool, arguments: ["30"], path: "/usr/bin:/bin")
+    let old = try await waitFor(engine, id: tool.id) { $0.state == .running }
+    let oldPID = try #require(old.pid)
+    tool.title = "New"
+    tool.executable = "/bin/sh"
+    engine.restart(tool, arguments: ["-c", "echo updated; sleep 30"], path: "/usr/bin:/bin")
+    let current = try await waitFor(engine, id: tool.id) { $0.state == .running && $0.pid != oldPID && $0.log.contains("updated") }
+    #expect(current.manifest.title == "New")
+    #expect(current.log.contains("updated"))
+    #expect(current.pid != oldPID)
+    #expect(kill(oldPID, 0) == -1)
+    engine.stop(tool.id)
+    let stopped = try await waitFor(engine, id: tool.id) { !$0.state.active }
+    #expect(stopped.state == .stopped)
+}
+
+@Test func autoRestartStopsAfterThreeCrashes() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    let marker = directory.appendingPathComponent("attempts")
+    var tool = CLIToolManifest(id: "autocrash", title: "Crash", executable: "/bin/sh")
+    tool.lifecycle = .service
+    tool.restartPolicy = .onFailure
+    engine.start(tool, arguments: ["-c", "echo attempt >> \"$1\"; exit 5", "test", marker.path], path: "/usr/bin:/bin")
+    let result = try await waitFor(engine, id: tool.id) { $0.state == .crashed }
+    #expect(result.state == .crashed)
+    #expect(result.exitCode == 5)
+    let attempts = try String(contentsOf: marker, encoding: .utf8)
+    #expect(attempts.split(separator: "\n").count == 3)
+}
+
+@Test func logChunkingStripsTerminalControlSequencesAndBoundsPartialLines() {
+    var log = BoundedLog(byteLimit: 40, lineLimit: 2)
+    log.append(Data("old\nsecond\nthi".utf8))
+    log.append(Data("rd".utf8))
+    #expect(log.text == "second\nthird")
+    #expect(sanitizedLog("\u{001B}[31mred\u{001B}[0m \u{001B}]0;title\u{0007}end") == "red end")
+}
+
+@Test func inputHubUsesOnlyRequestedEventMasks() {
+    let none = InputInterceptHub.Options()
+    #expect(none.mask == 0)
+    let scroll = InputInterceptHub.Options(reverseVertical: true)
+    #expect(scroll.mask == 1 << CGEventType.scrollWheel.rawValue)
+    let locked = InputInterceptHub.Options(keyboardUntil: 20)
+    let keyMask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
+        $0 | (1 << $1.rawValue)
+    }
+    #expect(locked.mask == keyMask)
+    let both = InputInterceptHub.Options(keyboardUntil: 20, reverseVertical: true)
+    #expect(both.mask == keyMask | scroll.mask)
+}
+
+@MainActor
+@Test func cliArgumentEditorIgnoresBlankLinesWithoutTrimmingArgumentValues() {
+    #expect(AddCLIToolSheet.parseArguments("first\n\n  \n  with spaces  \nlast\n") == ["first", "  with spaces  ", "last"])
+    #expect(AddCLIToolSheet.parseArguments("\n\t\n") == [])
+}
+
+@MainActor
+@Test func trialFailureKeepsSeparateResultAndCanRunCorrectedDraft() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let controller = HarborToolboxController(root: directory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let invalid = CLIToolManifest(id: "draft", title: "Draft", executable: "/nonexistent/harbor-command")
+    controller.runTrial(invalid)
+    let deadline = ContinuousClock.now + .seconds(8)
+    while controller.trialRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(controller.trialSnapshot?.state == .failed)
+    #expect(controller.trialSnapshot?.message != nil)
+    #expect(controller.displayTools.isEmpty)
+    var corrected = invalid
+    corrected.executable = "/bin/echo"
+    corrected.args = ["corrected"]
+    controller.runTrial(corrected)
+    let next = ContinuousClock.now + .seconds(8)
+    while controller.trialRunning && ContinuousClock.now < next { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(controller.trialSnapshot?.state == .completed)
+    #expect(controller.trialSnapshot?.log.contains("corrected") == true)
+    controller.endTrial()
+    #expect(controller.trialSnapshot == nil)
+    #expect(controller.displayTools.isEmpty)
+    await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
+}
+
+
+@MainActor
+@Test func pathCommitPersistsOnlyChangedValues() async throws {
+    let directory = tempDirectory()
+    let controller = HarborToolboxController(root: directory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("toolbox-settings.json")
+    controller.commitPath("/custom/bin:/usr/bin")
+    #expect(ToolboxRegistry(root: directory).loadSettings().path == "/custom/bin:/usr/bin")
+    let oldDate = Date(timeIntervalSince1970: 1_000)
+    try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
+    controller.commitPath("/custom/bin:/usr/bin")
+    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+    #expect(attributes[.modificationDate] as? Date == oldDate)
+    await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
+}

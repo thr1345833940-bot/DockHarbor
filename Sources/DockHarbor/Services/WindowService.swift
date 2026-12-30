@@ -720,21 +720,23 @@ final class WindowService {
         }
     }
 
-    /// Attempts `kAXRaiseAction` first and falls back to `kAXMainAttribute = true` when the target
-    /// window does not support raise (e.g. Ghostty, Qt/Electron custom chrome). Returns `true` when
-    /// `kAXRaiseAction` succeeded and should be re-applied after bringing the process forward.
-    nonisolated static func performAXRaiseOrMain(
+    /// Attempts AXRaise, then AXMain for custom-chrome windows. Always submits the application
+    /// activation, even if both AX operations fail. Only a successful AXRaise is repeated after
+    /// bringing the app forward. A true result means the request was handled, not that focus has
+    /// already moved; callers must not issue a second open request in this case.
+    nonisolated static func performWindowActivation(
         performRaise: () -> AXError,
-        setMain: () -> AXError
+        setMain: () -> AXError,
+        bringForward: (Bool) -> Void
     ) -> Bool {
-        let status = performRaise()
-        if status != .success {
-            _ = setMain()
-            return false
-        }
+        let shouldReRaise = performRaise() == .success
+        if !shouldReRaise { _ = setMain() }
+        bringForward(shouldReRaise)
         return true
     }
 
+    /// True means the window activation request was handled, potentially through app activation
+    /// or a delayed Window menu press. False means the target process is no longer available.
     @discardableResult
     func raise(_ window: AppWindow, pid: pid_t) -> Bool {
         let token = activationRequests.begin("window")
@@ -770,14 +772,15 @@ final class WindowService {
         // Space. Some non-standard windows (e.g. Ghostty, Qt/Electron custom chrome) return
         // `actionUnsupported` for `kAXRaiseAction`, so fall back to `kAXMainAttribute` for
         // same-process window switching and never block bringing the app forward.
-        let shouldReRaise = Self.performAXRaiseOrMain(
+        return Self.performWindowActivation(
             performRaise: { AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) },
             setMain: {
                 AXUIElementSetAttributeValue(
                     window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            },
+            bringForward: { shouldReRaise in
+                bringAppToFront(app, token: token, raising: shouldReRaise ? window.element : nil)
             })
-        bringAppToFront(app, token: token, raising: shouldReRaise ? window.element : nil)
-        return true
     }
 
     private func string(of element: AXUIElement, _ attribute: String) -> String? {

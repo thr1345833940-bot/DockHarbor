@@ -6,8 +6,12 @@ extension LauncherPanelController: NSWindowDelegate {
     /// Clicking anywhere else — another app, the desktop, the bar — dismisses, which is what a menu
     /// does and what the user expects from something that took their focus.
     func windowDidResignKey(_ notification: Notification) {
-        guard !isTearingDown, !grid.isDragging, menuDepth == 0, modalDepth == 0 else { return }
-        close()
+        if shouldDismissOnResignKey { close() }
+    }
+
+    var shouldDismissOnResignKey: Bool {
+        !isTearingDown && !grid.isDragging && menuDepth == 0 && modalDepth == 0
+            && (!showingToolbox || (toolbox?.isPinned != true && toolbox?.isPresentingModal != true))
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -32,6 +36,11 @@ extension LauncherPanelController: NSSearchFieldDelegate {
     /// The search field keeps the first responder the whole time the launcher is open, so the keys
     /// that drive the list have to be borrowed from it here.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if showingToolbox {
+            if selector == #selector(NSResponder.cancelOperation(_:)) { return handleToolboxEscape(searchFocused: true) }
+            if selector == #selector(NSResponder.insertNewline(_:)) { return true }
+            return false
+        }
         switch selector {
         case #selector(NSResponder.moveDown(_:)):
             moveSelection(by: 1)

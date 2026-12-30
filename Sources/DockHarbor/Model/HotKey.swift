@@ -234,6 +234,7 @@ enum HotKeyProblem: Equatable, Sendable {
     case system(KeyCombination)
     /// One of DockHarbor's other hot keys.
     case ours(HotKeyRole, KeyCombination)
+    case toolbox(KeyCombination)
     /// macOS would not register it.
     case unavailable
 }
@@ -267,6 +268,7 @@ struct HotKeyReview {
     var system: Set<KeyCombination>
     /// The roles macOS refused to register, from `GlobalHotKey`.
     var unavailable: Set<HotKeyRole> = []
+    var toolbox: Set<KeyCombination> = []
 
     /// What is wrong with `role` as the settings stand, if anything.
     ///
@@ -278,6 +280,7 @@ struct HotKeyReview {
             if let clash = clash(combination, excluding: role) { return clash }
         }
         if let taken = mine.first(where: system.contains) { return .system(taken) }
+        if let taken = mine.first(where: toolbox.contains) { return .toolbox(taken) }
         return unavailable.contains(role) ? .unavailable : nil
     }
 
@@ -285,6 +288,7 @@ struct HotKeyReview {
     func refusal(of candidate: KeyCombination, for role: HotKeyRole) -> HotKeyProblem? {
         if let refusal = candidate.refusal { return refusal }
         if let clash = clash(candidate, excluding: role) { return clash }
+        if toolbox.contains(candidate) { return .toolbox(candidate) }
         return system.contains(candidate) ? .system(candidate) : nil
     }
 
@@ -343,6 +347,8 @@ extension HotKeyProblem {
             String(
                 localized: "\(combination.displayName) already moves focus to the bar.",
                 comment: "Shortcut clashes with DockHarbor's key for moving focus to the bar. The argument is the key.")
+        case .toolbox(let combination):
+            String(localized: "\(combination.displayName) is already assigned to a Toolbox tool.")
         case .unavailable:
             String(
                 localized: "macOS would not register this shortcut. Choose another.",

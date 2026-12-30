@@ -17,6 +17,7 @@ final class SettingsStore {
     /// Not a setting: what macOS made of the hot keys the settings ask for, so the panes can say so
     /// beside the key. Set by the app after each registration; never echoed.
     var unavailableHotKeys: Set<HotKeyRole> = []
+    var toolboxHotKeys: Set<KeyCombination> = []
 
     @ObservationIgnored var onChange: ((Settings) -> Void)?
     @ObservationIgnored private var isSyncing = false

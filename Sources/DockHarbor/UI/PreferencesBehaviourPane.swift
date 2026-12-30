@@ -402,7 +402,7 @@ struct BehaviourPane: View {
 
     private var hotKeyReview: HotKeyReview {
         HotKeyReview(
-            settings: settings, system: systemShortcuts, unavailable: store.unavailableHotKeys)
+            settings: settings, system: systemShortcuts, unavailable: store.unavailableHotKeys, toolbox: store.toolboxHotKeys)
     }
 
     private func recorder(
@@ -414,7 +414,7 @@ struct BehaviourPane: View {
             combination: combination,
             check: { candidate in
                 // Asked afresh for each key, against the settings and the system as they are now.
-                HotKeyReview(settings: store.settings, system: SystemShortcuts.enabled())
+                HotKeyReview(settings: store.settings, system: SystemShortcuts.enabled(), toolbox: store.toolboxHotKeys)
                     .refusal(of: candidate, for: role)
             },
             onRecord: record,

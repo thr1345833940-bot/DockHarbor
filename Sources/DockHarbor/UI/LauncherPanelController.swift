@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import UniformTypeIdentifiers
 import TrashKit
+import HarborToolboxKit
 
 /// The launcher popup: a search field, a grouped list of apps, and a way into the Applications
 /// folder. The Start button's menu.
@@ -57,7 +58,15 @@ final class LauncherPanelController: NSObject, ObservableObject {
     let viewOptions = NSButton()
     let folderBackButton = NSButton()
     let layoutStore: LauncherLayoutStore
-    var desktopSelected = true
+    enum Page: Int { case desktop, allApps, toolbox }
+    var page: Page = .desktop
+    var desktopSelected: Bool {
+        get { page == .desktop }
+        set { page = newValue ? .desktop : .allApps }
+    }
+    let toolbox: HarborToolboxController?
+    private var toolboxView: NSView?
+    var showingToolbox: Bool { page == .toolbox && toolbox != nil }
     var desktopFilter: DesktopFilter = .all
     var displayedDesktopItems: [LauncherItem] = []
     var displayedDesktopCatalog: [CatalogEntry] = []
@@ -77,6 +86,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
     let power = PowerService()
     /// Collapsed to nothing rather than merely hidden, so the panel loses the height too.
     var powerBarHeight: NSLayoutConstraint?
+    private var footerHeight: NSLayoutConstraint?
     let emptyLabel = NSTextField(labelWithString: "")
 
     enum DesktopFilter: Equatable {
@@ -104,12 +114,27 @@ final class LauncherPanelController: NSObject, ObservableObject {
 
     var isVisible: Bool { panel.isVisible }
 
-    init(catalog: AppCatalogService, recents: RecentAppsService, layoutStore: LauncherLayoutStore = LauncherLayoutStore()) {
+    init(catalog: AppCatalogService, recents: RecentAppsService, layoutStore: LauncherLayoutStore = LauncherLayoutStore(),
+         toolbox: HarborToolboxController? = nil) {
+        self.toolbox = toolbox
         self.layoutStore = layoutStore
         self.catalog = catalog
         self.recents = recents
         super.init()
         buildPanel()
+        if let toolbox {
+            tabs.segmentCount = 3
+            tabs.setLabel(String(localized: "Toolbox"), forSegment: 2)
+            toolbox.onPinChanged = { [weak self] pinned in
+                self?.panel.level = pinned ? .floating : .popUpMenu
+            }
+            panel.onCancel = { [weak self] in
+                guard let self, self.showingToolbox, self.toolbox?.isPresentingModal != true else { return false }
+                let searchFocused = self.panel.firstResponder === self.searchField
+                    || (self.searchField.currentEditor() != nil && self.panel.firstResponder === self.searchField.currentEditor())
+                return self.handleToolboxEscape(searchFocused: searchFocused)
+            }
+        }
         if let saved = UserDefaults.standard.string(forKey: "launcherPanelSize") {
             let size = NSSizeFromString(saved)
             if size.width >= 320 && size.height >= 280 {
@@ -125,7 +150,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
                 return
             }
             self.reconcileLayout()
-            if self.panel.isVisible { self.reload() }
+            if self.panel.isVisible && !self.showingToolbox { self.reload() }
         }
         extraScanPaths = layoutStore.layout.extraScanPaths
         catalog.configure(extraPaths: extraScanPaths)
@@ -185,6 +210,21 @@ final class LauncherPanelController: NSObject, ObservableObject {
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(searchField)
+        toolbox?.setPanelVisible(showingToolbox)
+        return true
+    }
+
+    @discardableResult
+    func handleToolboxEscape(searchFocused: Bool) -> Bool {
+        guard showingToolbox, toolbox?.isPresentingModal != true else { return false }
+        if !searchFocused {
+            panel.makeFirstResponder(searchField)
+        } else if !searchField.stringValue.isEmpty {
+            searchField.stringValue = ""
+            toolbox?.query = ""
+        } else if toolbox?.isPinned != true {
+            close()
+        }
         return true
     }
 
@@ -192,6 +232,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
         guard panel.isVisible else { return }
         persistPanelSizeIfNeeded()
         isTearingDown = true
+        toolbox?.setPanelVisible(false)
         grid.cancelDrag()
         panel.orderOut(nil)
         isTearingDown = false
@@ -299,7 +340,28 @@ final class LauncherPanelController: NSObject, ObservableObject {
     func reload() {
         guard !grid.isDragging else { pendingCatalog = true; return }
         let searchActive = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        tabs.selectedSegment = desktopSelected ? 0 : 1
+        tabs.selectedSegment = page.rawValue
+        toolboxView?.isHidden = !showingToolbox
+        toolbox?.setPanelVisible(showingToolbox && panel.isVisible)
+        if showingToolbox {
+            toolbox?.query = searchField.stringValue
+            searchField.placeholderString = String(localized: "Search Toolbox")
+            viewOptions.isHidden = true
+            folderBackButton.isHidden = true
+            filterBar.isHidden = true
+            filterBarHeight?.constant = 0
+            filterBarTop?.constant = 0
+            powerBar.isHidden = true
+            powerBarHeight?.constant = 0
+            footerButton.isHidden = true
+            footerHeight?.constant = 0
+            scrollView.isHidden = true
+            emptyLabel.isHidden = true
+            layoutPanel()
+            return
+        }
+        footerButton.isHidden = false
+        footerHeight?.constant = Self.footerHeight
         let filterSource: AppsMenuSource = switch desktopFilter {
         case .all: .allApps
         case .favorites: .favorites
@@ -488,7 +550,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
     }
 
     func moveSelection(by step: Int) {
-        guard !showingDesktop else { return }
+        guard !showingDesktop, !showingToolbox else { return }
         let current = tableView.selectedRow
         let start = current < 0 ? (step > 0 ? 0 : rows.count - 1) : current + step
         // Stopping at the ends rather than wrapping: the list is grouped and long, and a jump from
@@ -497,7 +559,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
     }
 
     func activateSelection() {
-        guard !showingDesktop, rows.indices.contains(tableView.selectedRow),
+        guard !showingDesktop, !showingToolbox, rows.indices.contains(tableView.selectedRow),
               case .app(let entry) = rows[tableView.selectedRow] else { return }
         perform(entry)
     }
@@ -711,6 +773,8 @@ final class LauncherPanelController: NSObject, ObservableObject {
         filterBarHeight = filterHeight
         filterBarTop = filterTop
 
+        let footerHeight = footerButton.heightAnchor.constraint(equalToConstant: Self.footerHeight)
+        self.footerHeight = footerHeight
         NSLayoutConstraint.activate([
             searchField.bottomAnchor.constraint(equalTo: powerBar.topAnchor, constant: -padding),
             searchField.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
@@ -759,9 +823,22 @@ final class LauncherPanelController: NSObject, ObservableObject {
             footerButton.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding + 4),
             footerButton.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -padding),
             footerButton.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-            footerButton.heightAnchor.constraint(equalToConstant: Self.footerHeight),
+            footerHeight,
         ])
 
+        if let toolbox {
+            let view = toolbox.makePanelView()
+            view.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: scrollView.topAnchor),
+                view.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            ])
+            view.isHidden = true
+            toolboxView = view
+        }
         let height = powerBar.heightAnchor.constraint(equalToConstant: Self.powerHeight)
         height.isActive = true
         powerBarHeight = height

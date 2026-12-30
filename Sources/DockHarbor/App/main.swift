@@ -1,5 +1,10 @@
 import AppKit
 import DockPrefsKit
+import HarborToolboxKit
+
+if CommandLine.arguments.dropFirst().first == "--harbor-toolbox-pty-child" {
+    ToolboxPTYChild.run(arguments: Array(CommandLine.arguments.dropFirst(2)))
+}
 
 /// Rescue path, documented in the README: `DockHarbor --restore-dock` puts the system Dock back without
 /// launching the UI, so a user can recover even after deleting the app.

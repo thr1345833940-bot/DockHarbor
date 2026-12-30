@@ -1,3 +1,4 @@
+import HarborToolboxKit
 import AppKit
 import TrashKit
 
@@ -28,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let catalog = AppCatalogService()
     var recents: RecentAppsService!
     var launcher: LauncherPanelController!
+    private var toolboxTerminationPending = false
     let windows = WindowService()
     let recentDocuments = RecentDocumentsService()
     let previews = WindowPreviewService()
@@ -75,7 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model = DockModel(persistence: persistence, running: running, settings: settings)
 
         recents = RecentAppsService(persistence: persistence)
-        launcher = LauncherPanelController(catalog: catalog, recents: recents)
+        let toolbox = HarborToolboxController(host: ToolboxHostContext(root: persistence.directory,
+            isInputAuthorized: { [weak self] in self?.windows.isTrusted == true }))
+        launcher = LauncherPanelController(catalog: catalog, recents: recents, toolbox: toolbox)
+        toolbox.onKeyboardLockChanged = { [weak self] _ in self?.applyHotKeys() }
+        toolbox.onShortcutsChanged = { [weak self] in self?.applyHotKeys() }
         launcher.favorites = { [weak self] in self?.model.pinnedAppURLs() ?? [] }
         launcher.onShowSettings = { [weak self] in self?.statusItemDidShowPreferences() }
         catalog.onIconsChanged = { [weak self] in self?.coordinator?.rebuildIcons() }
@@ -185,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.hasWindowInformation = { [weak self] in self?.windows.isTrusted ?? false }
 
         coordinator = ScreenCoordinator(settings: settings, delegate: self)
+        toolbox.onIndicatorChanged = { [weak self] indicator in self?.coordinator.setToolboxIndicator(indicator) }
         coordinator.onObstaclesChange = { [weak self] in
             guard let self else { return }
             self.windowClearance.obstacles = self.coordinator.barObstacles
@@ -234,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settings.hasCompletedOnboarding { presentOnboarding() }
         // Last, so a Shortcuts action that launched us waits until there is a bar to act on.
         ScriptRunner.perform = { [weak self] command in self?.run([command]) }
+        systemDock.onTerminationRequested = { NSApp.terminate(nil) }
     }
 
     private func presentOnboarding() {
@@ -320,6 +328,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let toolbox = launcher?.toolbox else { return .terminateNow }
+        guard !toolboxTerminationPending else { return .terminateLater }
+        toolboxTerminationPending = true
+        toolbox.shutdown {
+            Task { @MainActor in NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         for observer in dockWorkspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         if let dockScreenObserver { NotificationCenter.default.removeObserver(dockScreenObserver) }
@@ -390,11 +408,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // show which number is which.
         modifiers.setChords(BarOverlay.chords(for: settings))
 
-        guard !hotKeysSuspended else {
+        let toolbox = launcher?.toolbox
+        let requested = toolbox?.nativeShortcuts ?? [:]
+        let requestedKeys = Set(requested.values.map(\.combination))
+        if store?.toolboxHotKeys != requestedKeys { store?.toolboxHotKeys = requestedKeys }
+        guard !hotKeysSuspended, toolbox?.keyboardLocked != true else {
+            if launcher?.toolbox?.keyboardLocked == true { modifiers.setChords([:]) }
             hotKey.unregisterAll()
             rightCommand.isEnabled = false
             return
         }
+        let reserved = Set(HotKeyRole.allCases.flatMap { settings.hotKeys(for: $0) })
+        hotKey.releaseToolboxConflicts(with: reserved)
         hotKey.setReveal(settings.hotKeys(for: .reveal).first) { [weak self] in
             self?.coordinator.toggleReveal()
         }
@@ -410,6 +435,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rightCommand.isEnabled = settings.appsMenuHotKey == .rightCommand
         rightCommand.onTap = { [weak self] in self?.toggleAppsMenu() }
         store?.unavailableHotKeys = hotKey.unavailable
+        let plan = ToolboxHotKeyPlan(bindings: requested, reserved: reserved,
+                                    system: requested.isEmpty ? [] : SystemShortcuts.enabled())
+        let failed = hotKey.setToolbox(plan.registered) { [weak self] id in
+            guard let self, !self.hotKeysSuspended, self.launcher.toolbox?.keyboardLocked != true else { return }
+            self.launcher.toolbox?.invokeNative(id)
+        }
+        toolbox?.setUnavailableShortcuts(plan.rejected.union(failed))
     }
 
     /// Opens the Apps Menu from the keyboard, or closes it if it is already open.

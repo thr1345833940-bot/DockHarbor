@@ -263,7 +263,13 @@ struct DockItem: Identifiable, Equatable {
     /// Items that open a menu on a plain click rather than launching something.
     var opensMenuOnClick: Bool {
         if case .folder = kind { return true }
-        return isAppsMenu || isOverflow || (isApp && isRunning && !isPinLauncher && windowCount > 1)
+        return isAppsMenu || isOverflow || opensGroupedWindowMenu
+    }
+
+    /// Only a display's space-constrained group of window buttons needs a selection menu.
+    /// An ordinary app cell follows the app activation/cycling policy instead.
+    var opensGroupedWindowMenu: Bool {
+        isApp && isRunning && !isPinLauncher && groupedWindows.count > 1
     }
 
     /// Whether a file dragged onto this cell means something (open-with, or trash).

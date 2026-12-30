@@ -155,3 +155,39 @@
   - `WindowService`（1,301 行 → 3 文件）：`WindowModels.swift`（117）、`WindowService.swift`（804）、`WindowService+Scanning.swift`（388）。
   - `BarContentView`（1,283 行 → 3 文件）：`BarContentView.swift`（754）、`BarContentView+KeyboardAndA11y.swift`（197）、`BarContentView+DragAndDrop.swift`（341）。
 - 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 与 `swift test` 均零警告通过，全部 **809 项**测试 100% 通过（769 应用 + 26 DockPrefsKit + 14 TrashKit）；将同步完成本地提交并覆盖安装 Release 版本至 `~/Applications/DockHarbor.app`。
+
+## 架构加固复审收口（2026-12-31）
+
+- 基于本地提交 `c0b2d03` 增量修复复审发现的三项 P1，采用语义 B。普通合并应用由底栏点击入口进入 `DockModel.press`，前台多窗循环、后台先激活，单窗维持切换/最小化行为；只有布局求解器因空间不足生成的 `groupedWindows` 才打开窗口选择菜单。右键窗口菜单保留。跨 Space 全屏窗口无 AX 句柄时，结合实际计数阻止把唯一可达窗口误当作单窗最小化。
+- 合并 `DockModel` 测试与正式激活决策，测试仅替换运行状态及系统动作，统一普通应用、独立窗口失败兜底和指定副本的激活路径。明确 `WindowService.raise` 的返回值为请求已处理，保留 AXRaise → AXMain → 应用前台激活的兼容性兜底，并验证两项 AX 操作失败后不会重复打开应用。
+- `WindowInfoService` 默认仍使用原来的主队列延迟调度。测试可控制同一套 DispatchWorkItem 的交付时间，手动服务隔离真实桌面通知；重写快速激活与在途扫描失效用例，并保留真实默认调度集成测试。
+- 新增 5 项回归测试，覆盖底栏真实点击处理入口、自动合并菜单、跨 Space 计数、AX 双失败、指定应用副本及真实调度等路径（部分用例合并多个断言）。Debug `swift build` 通过，三次连续全量 `swift test` 均为 **814/814**（774 DockHarbor + 26 DockPrefsKit + 14 TrashKit），另用独立临时构建目录冷构建及全量测试再次 814/814。最终四次全量测试零编译警告，Info.plist 与六语言 strings lint、`git diff --check` 均通过。
+- 后续推进顺序保持控制面板、独立 CLI 进程托管、启动器网格插件。拖拽会话提取和动画/取消恢复的扩展回归留到网格插件开发前。当前仅源码及测试验证，真实桌面多窗口操作尚待验证，尚未覆盖安装新版本或提交发布。
+
+## Toolbox Phase 1（2026-12-31）
+
+- 新增独立 SwiftPM 库 `HarborToolboxKit` 和 `HarborToolboxKitTests`。启动器桌面/所有应用/工具箱使用三页面状态，工具箱独立托管双栏 SwiftUI 内容、搜索、参数焦点、图钉与模态保护；无新增底栏按钮。启动器状态点走 ScreenCoordinator 和 ItemView 的轻量更新通路，设置窗口新增工具箱页。
+- 两个内置工具通过模块内注册描述符接入。键盘清洁锁只拦截键盘事件，默认 5 分钟（2/5/15 分钟可选），鼠标解锁窗、单调时钟到期释放、睡眠/锁屏/显示器变化/安全输入/事件钩子异常均有保护；未开启时不创建 Tap；滚轮反转只处理离散事件并持久化设置。全局快捷键在清洁锁期间挂起。
+- CLI 引擎使用独立串行队列与 posix_spawn，支持 oneshot/service/pty、输入/中断、启动/停止/重启、stdout/stderr、就绪匹配及超时提示、单实例与可选失败退避熔断。PTY 通过签名后的同一可执行文件进行早期子进程入口，login_tty 建立控制终端再 exec，不弹终端窗口。环形日志每流最多 500 行/256 KiB，工具箱关闭时取消前台日志刷新，UI 异步读取状态快照。普通退出（含 SIGTERM 处理入口）等待托管进程组清理；异常终止后按 PID 与启动时间校验残留组长并显示可停止状态。
+- 一工具一 JSON、目录及文件事件热重载、添加/编辑/试跑、四种参数类型、工具排序显隐、PATH 缓存与登录 shell 同步已实现。配置变更不自动启动或停止当前进程；手动重启应用新配置。使用前可见 [TOOLBOX.md](TOOLBOX.md) 的清单字段与生命周期边界。detached、跨系统重启托管、完整 TUI 和网格插件仍按修订方案延后。
+- 验证：最终全量 `swift test` **828/828**（775 DockHarbor + 13 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），零编译警告。包括真实子进程 argv/stdout/stderr、快速退出、超时、单实例、父进程先退出后的组清理、正常 shutdown、三次异常熔断、修改配置手动重启、PTY 控制终端和输入、日志边界、配置校验、滚动事件及启动器第三页/图钉。六语言资源覆盖与 lint、git diff --check 均通过。使用原固定签名完成 Release 构建，strict codesign 验证和已安装版 designated requirement 一致；签名包内 PTY 入口额外验证了真实控制终端、行输入和 Ctrl+C。
+- 尚待本机交互验收：实际键盘清洁/解锁和滚轮硬件兼容、macOS 输入权限状态、工具箱面板多屏/全屏/中文 IME、正常退出后的实机状态。没有修改实际系统输入设置或替换正在运行的安装，未提交、未发布。
+
+## 原生工具目录与按需装配加固（2026-12-31）
+
+- 在已实现的 Toolbox Phase 1 基础上增量演进，没有重复搭建 CLI 引擎或启动器。新增统一 `ToolboxTool` 运行时协议、独立 `ToolboxToolDefinition` 分类/交互元数据与懒加载工厂、`ToolboxNativeCatalog` 生命周期管理、`ToolboxHostContext` 宿主接口。浏览、搜索、上墙、排序与快捷键注册均不创建工具运行实例；已启用且显式要求持久恢复的工具除外。键盘锁与滚轮反转自身负责运行状态和选项，`ToolboxInputCoordinator` 合并输入声明、处理回滚失败和锁定到期，主应用保留原有辅助功能与快捷键协调接口。
+- 工具箱顶部默认展示用户上墙项目，目录按键鼠与输入、桌面与系统、音视频与显示、效率动作分组。支持设置页勾选、拖拽排序与上下移、面板右键上墙/取消上墙；搜索覆盖所有已实现原生工具，未上墙仍可触发；运行中筛选可看到隐藏的活跃工具。原生区内部滚动且限制高度，保留双栏 CLI 工作台。旧的 `showKeyboard`、`showScroll`、滚轮与清洁锁设置自动迁移到稳定工具 ID 的通用选项字段。
+- 复用现有 ShortcutRecorder 与 Carbon GlobalHotKey，新增独立工具快捷键绑定。没有默认抢占任何组合键；检查文本输入、已知系统快捷键、底栏快捷键及工具间重复绑定，运行时注册失败明确提示。显式绑定在工具隐藏后仍有效；键盘锁期间与快捷键录制期间暂停 DockHarbor 的全局注册。
+- [TOOLBOX.md](TOOLBOX.md) 增加产品候选准入及分批路线。未来原生工具单独评估并接入，不批量实现在本轮；继续保留 detached/跨应用重启 PTY 的独立监督服务边界。
+- 回归验证：新增 9 项测试（30 个模拟工具目录懒加载、隐藏搜索、持久化迁移及排序、明确恢复、输入声明回滚及拒绝、快捷键冲突），全部 **837/837**（777 DockHarbor + 20 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit）通过，最终连续两次全量测试通过且零编译警告。六语言资源覆盖与 lint、git diff --check 均通过。Release 使用原固定本地签名构建并验证通过，designated requirement 与已安装版本一致。真实快捷键注册、拖放排序、键盘锁和鼠标设备兼容仍待实机验收；未覆盖安装、未提交、未发布。
+
+## 工具箱交互收口与本机安装（2026-12-31）
+
+- CLI 编辑器忽略空白参数行，保留非空参数原始空格；未编辑参数的既有 JSON 清单保留原 argv。试跑采用独立临时 ID、禁止自动重启、输出仅留在编辑器，支持查看失败/退出码、日志及停止后再次试跑；关闭编辑器或工具箱时停止并清理临时进程。保存正式配置需等待试跑结束。
+- 工具箱 Esc 在非搜索输入框先归还焦点，在搜索框先清空检索；无搜索内容且未固定时关闭，固定时保持面板。保留输入法组合文本处理及模态窗口焦点。
+- PATH 文本编辑使用本地草稿，回车、失焦或离开设置页才提交，值未改变不重复写盘。登录 Shell 同步继续复用原流程。detached 保持后续独立监督服务范围。
+- 验证：最终 `make test` **840/840**（777 DockHarbor + 23 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），零编译警告；六语言覆盖、plist lint、git diff --check 通过。固定本地签名 Release 构建、严格签名验证及覆盖安装均成功；安装二进制与构建产物 SHA-256 一致，旧版已备份于本机版本备份目录。LaunchServices 启动新版及诊断确认辅助功能 granted、屏幕录制已授权。未提交、未发布。真实操作验收仍待用户，重点为试跑纠错/停止、固定与搜索 Esc、PATH 编辑，以及键盘锁和鼠标硬件兼容。
+
+### 接续与验收
+
+从项目根运行 `make test` 复验当前测试基线。下一轮实机验收从启动器「工具箱」进入，检查 CLI 试跑失败后修改重试、Pin 与 Esc、PATH 失焦保存及输入工具解锁。跨重启 detached 托管与网格小组件仍为后续工作。

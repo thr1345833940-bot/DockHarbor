@@ -57,6 +57,10 @@ final class WindowInfoService {
     var trackedAppOverride: ((pid_t) -> (fallbackTitle: String, isRegular: Bool)?)?
     var frontmostPIDOverride: (() -> pid_t?)?
     var processScannerOverride: (@Sendable (pid_t, Bool) -> ProcessWindowScan)?
+    /// Tests can advance a virtual clock while exercising the same pending work and cancellation.
+    var refreshScheduler: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
 
     private var effectiveTrusted: Bool { isTrustedOverride?() ?? service.isTrusted }
     private let service: WindowService
@@ -142,6 +146,8 @@ final class WindowInfoService {
             if self.tracksDisplays { self.scheduleRefresh(pid: pid) }
         }
 
+        // The manually driven test service must not observe unrelated desktop activity.
+        guard startImmediately else { return }
         let center = NSWorkspace.shared.notificationCenter
         for name: NSNotification.Name in [
             NSWorkspace.didLaunchApplicationNotification,
@@ -174,12 +180,10 @@ final class WindowInfoService {
             MainActor.assumeIsolated { self?.scheduleRefresh() }
         }
 
-        if startImmediately {
-            poll = Poll(every: WindowInfoService.pollInterval, tolerance: 0.5) { [weak self] in
-                self?.refresh()
-            }
-            refresh()
+        poll = Poll(every: WindowInfoService.pollInterval, tolerance: 0.5) { [weak self] in
+            self?.refresh()
         }
+        refresh()
     }
 
     deinit {
@@ -192,6 +196,7 @@ final class WindowInfoService {
         stopped = true
         scanGeneration &+= 1
         pending?.cancel()
+        pending = nil
         poll?.invalidate()
         observer.stopAll()
     }
@@ -232,7 +237,7 @@ final class WindowInfoService {
             MainActor.assumeIsolated { self?.flushPending() }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        refreshScheduler(delay, work)
     }
 
     private func flushPending() {

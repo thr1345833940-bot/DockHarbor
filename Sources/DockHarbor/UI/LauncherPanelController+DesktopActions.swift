@@ -6,8 +6,9 @@ import TrashKit
 
 extension LauncherPanelController {
     @objc func tabChanged() {
-        desktopSelected = tabs.selectedSegment == 0
-        if !desktopSelected { listSource = .allApps }
+        let nextPage = Page(rawValue: tabs.selectedSegment) ?? .desktop
+        page = nextPage == .toolbox && toolbox == nil ? .desktop : nextPage
+        if page == .allApps { listSource = .allApps }
         folderID = nil
         searchField.stringValue = ""
         reload()

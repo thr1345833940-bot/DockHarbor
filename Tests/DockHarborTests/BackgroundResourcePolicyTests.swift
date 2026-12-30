@@ -21,6 +21,29 @@ private final class LockedScanLog: @unchecked Sendable {
     }
 }
 
+/// A manual clock controls delivery of the actual DispatchWorkItems, including cancellation.
+/// Time spent waiting for the worker to finish is independent of simulated debounce time.
+@MainActor
+private final class RefreshClock {
+    private var now: TimeInterval = 0
+    private var scheduled: [(deadline: TimeInterval, work: DispatchWorkItem)] = []
+
+    var pendingCount: Int { scheduled.count { !$0.work.isCancelled } }
+
+    func schedule(delay: TimeInterval, work: DispatchWorkItem) {
+        scheduled.append((now + delay, work))
+    }
+
+    func advance(to time: TimeInterval) {
+        now = time
+        let due = scheduled.filter { $0.deadline <= now }
+        scheduled.removeAll { $0.deadline <= now }
+        for entry in due where !entry.work.isCancelled {
+            entry.work.perform()
+        }
+    }
+}
+
 @MainActor
 @Test func windowInfoCoalescesRapidActivationBurstIntoSingleSettledScan() async throws {
     let windows = WindowService()
@@ -28,6 +51,8 @@ private final class LockedScanLog: @unchecked Sendable {
     defer { service.stopObserving() }
 
     let log = LockedScanLog()
+    let clock = RefreshClock()
+    service.refreshScheduler = clock.schedule
     var frontmost: pid_t = 1001
 
     service.isTrustedOverride = { true }
@@ -44,19 +69,27 @@ private final class LockedScanLog: @unchecked Sendable {
 
     // Simulate rapid Cmd+Tab across 4 apps within 45ms (< 90ms activation debounce).
     let hops: [pid_t] = [1001, 1002, 1003, 1004]
-    for hop in hops {
+    for (index, hop) in hops.enumerated() {
+        clock.advance(to: Double(index) * 0.015)
         frontmost = hop
         service.handleApplicationActivation(activatedPID: hop)
-        try await Task.sleep(for: .milliseconds(15))
+        #expect(clock.pendingCount == 1)
     }
 
-    // Wait for the single 90ms coalesced scan to complete.
-    let deadline = Date().addingTimeInterval(2)
-    while service.windows(for: 1004).isEmpty, Date() < deadline {
-        try await Task.sleep(for: .milliseconds(20))
+    // All earlier timers have expired or been cancelled. The last one is due at 135ms.
+    clock.advance(to: 0.134)
+    #expect(log.snapshot().isEmpty)
+    #expect(clock.pendingCount == 1)
+    clock.advance(to: 0.136)
+    #expect(clock.pendingCount == 0)
+
+    // Wait for asynchronous publication, not for the debounce interval.
+    let deadline = ContinuousClock.now + .seconds(10)
+    while service.windows(for: 1004).isEmpty, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
     }
-    // Give a brief quiet margin to confirm no secondary retry storm follows.
-    try await Task.sleep(for: .milliseconds(150))
+    clock.advance(to: 1)
+    #expect(clock.pendingCount == 0)
 
     let recorded = log.snapshot()
     // Each hopped PID should be scanned AT MOST once in the settled batch (no amplification storm),
@@ -71,6 +104,33 @@ private final class LockedScanLog: @unchecked Sendable {
 }
 
 @MainActor
+@Test func windowInfoDefaultSchedulerPublishesActivation() async throws {
+    let service = WindowInfoService(windows: WindowService(), startImmediately: false)
+    defer { service.stopObserving() }
+    let pid: pid_t = 1005
+    let log = LockedScanLog()
+    service.isTrustedOverride = { true }
+    service.trackedAppOverride = { _ in ("App", true) }
+    service.frontmostPIDOverride = { pid }
+    service.processScannerOverride = { target, includeFocus in
+        log.record(pid: target, includeFocus: includeFocus)
+        let ref = DockHarbor.WindowRef(pid: target, title: "Main", isMinimized: false,
+                                      isFocused: includeFocus, stableID: 1)
+        return ProcessWindowScan(refs: [ref], hasDialog: false, fullScreenDisplays: [],
+                                 timedOut: false, elapsed: 0.001,
+                                 observedElements: UncheckedAXElements(elements: []))
+    }
+
+    service.handleApplicationActivation(activatedPID: pid)
+    let deadline = ContinuousClock.now + .seconds(10)
+    while service.windows(for: pid).isEmpty, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(service.windows(for: pid).first?.isFocused == true)
+    #expect(log.snapshot().count == 1)
+}
+
+@MainActor
 @Test func windowInfoPreservesUnaffectedPIDResultsWhenAnotherPIDInvalidatesMidScan() async throws {
     let windows = WindowService()
     let service = WindowInfoService(windows: windows, startImmediately: false)
@@ -80,6 +140,8 @@ private final class LockedScanLog: @unchecked Sendable {
     let pidB: pid_t = 2002
     let pidC: pid_t = 2003
     let log = LockedScanLog()
+    let clock = RefreshClock()
+    service.refreshScheduler = clock.schedule
     var frontmost: pid_t = pidB
 
     service.isTrustedOverride = { true }
@@ -87,10 +149,6 @@ private final class LockedScanLog: @unchecked Sendable {
     service.frontmostPIDOverride = { frontmost }
     service.processScannerOverride = { pid, includeFocus in
         log.record(pid: pid, includeFocus: includeFocus)
-        // Slow down pidB slightly on first scan so an activation arrives mid-flight.
-        if pid == pidB && includeFocus {
-            Thread.sleep(forTimeInterval: 0.08)
-        }
         let ref = DockHarbor.WindowRef(
             pid: pid, title: includeFocus ? "Focused-\(pid)" : "Bg-\(pid)",
             isMinimized: false, isFocused: includeFocus, stableID: 1)
@@ -99,15 +157,16 @@ private final class LockedScanLog: @unchecked Sendable {
             timedOut: false, elapsed: 0.01, observedElements: UncheckedAXElements(elements: []))
     }
 
+    service.handleApplicationActivation(activatedPID: pidB)
     service.refresh(pids: [pidA, pidB])
-    // Mid-scan, user switches from pidB to pidC (invalidating pidB & pidC, NOT pidA!).
-    try await Task.sleep(for: .milliseconds(25))
+    // Switch before the first scan can publish on the main actor, independent of worker timing.
     frontmost = pidC
     service.handleApplicationActivation(activatedPID: pidC)
+    clock.advance(to: 0.1)
 
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = ContinuousClock.now + .seconds(10)
     while service.windows(for: pidC).isEmpty || service.windows(for: pidB).first?.isFocused != false,
-          Date() < deadline {
+          ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
 
@@ -115,7 +174,9 @@ private final class LockedScanLog: @unchecked Sendable {
     let scansA = log.snapshot().filter { $0.pid == pidA }.count
     #expect(scansA == 1)
     #expect(service.windows(for: pidA).first?.title == "Bg-\(pidA)")
+    #expect(service.windows(for: pidB).first?.isFocused == false)
     #expect(service.windows(for: pidC).first?.isFocused == true)
+    #expect(clock.pendingCount == 0)
 }
 
 @MainActor

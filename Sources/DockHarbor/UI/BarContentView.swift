@@ -1,3 +1,4 @@
+import HarborToolboxKit
 import AppKit
 
 @MainActor
@@ -80,6 +81,12 @@ final class BarContentView: NSView {
     /// What each cell is part-way through, keyed by `DockItem.progressKey`. Pushed to the cells
     /// directly rather than through a rebuild: a playing track moves the bar every second, and
     /// reassembling the whole strip at that rate to change one number would be absurd.
+    var toolboxIndicator: ToolboxIndicator = .idle {
+        didSet {
+            guard toolboxIndicator != oldValue else { return }
+            for view in itemViews where view.item.isAppsMenu { view.toolboxIndicator = toolboxIndicator }
+        }
+    }
     var progress: [String: ProgressReport] = [:] {
         didSet {
             guard progress != oldValue else { return }
@@ -441,6 +448,7 @@ final class BarContentView: NSView {
                 shouldRefreshIcon = true
             }
             view.usesIndicatorLane = usesIndicatorLane
+            view.toolboxIndicator = item.isAppsMenu ? toolboxIndicator : .idle
             if shouldRefreshIcon {
                 view.icon = shownIcon(on: view)
             }

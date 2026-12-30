@@ -32,7 +32,7 @@ extension AppDelegate: BarContentViewDelegate {
             }
             return menu
         }
-        if item.isApp, item.isRunning, item.windowCount > 1, !item.isPinLauncher {
+        if item.opensGroupedWindowMenu {
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.minimumWidth = 180
