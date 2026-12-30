@@ -30,38 +30,38 @@ final class BarContentView: NSView {
     weak var delegate: BarContentViewDelegate?
 
     private(set) var items: [DockItem] = []
-    private var settings = Settings()
-    private var metrics = BarMetrics(thickness: 32, settings: Settings())
-    private var scale: CGFloat = 2
+    var settings = Settings()
+    var metrics = BarMetrics(thickness: 32, settings: Settings())
+    var scale: CGFloat = 2
 
     private let effectView = NSVisualEffectView()
     private let separatorLine = NSView()
-    private let caret = NSView()
+    let caret = NSView()
     /// A slab behind each run of pinned launchers, so the group reads as one tray of shortcuts
     /// rather than as buttons that have lost their labels.
     private let pinTray = PinTrayView()
-    private var itemViews: [ItemView] = []
+    var itemViews: [ItemView] = []
     private var hasConfigured = false
     private var labelWidthCache: [String: CGFloat] = [:]
     private var labelWidthFontSize: CGFloat = 0
-    private var cellLengths: [CGFloat] = []
+    var cellLengths: [CGFloat] = []
     /// Position of each cell along the bar's long axis. Computed once per layout because the caret
     /// and the drop index both need it, and a full-width bar's trailing group breaks the assumption
     /// that cells simply follow one another.
-    private var cellOrigins: [CGFloat] = []
+    var cellOrigins: [CGFloat] = []
     /// Which row each cell landed in, and the cells each row holds. Both are wanted often enough —
     /// by the caret, the drop index and the pin tray — to be worth keeping rather than re-deriving.
-    private var cellRows: [Int] = []
-    private var rowRanges: [Range<Int>] = []
-    private var caretIndex: Int?
-    private var dropTargetView: ItemView?
+    var cellRows: [Int] = []
+    var rowRanges: [Range<Int>] = []
+    var caretIndex: Int?
+    var dropTargetView: ItemView?
     /// Whether `dropTargetView` is the Trash showing Eject, for a drag made only of disks.
-    private var dropTargetEjects = false
-    private var springLoad = SpringLoad()
-    private var springTimer: Timer?
+    var dropTargetEjects = false
+    var springLoad = SpringLoad()
+    var springTimer: Timer?
     private var pulseTimer: Poll?
     private var clockTimer: Timer?
-    private let calendar = CalendarPopover()
+    let calendar = CalendarPopover()
     /// What the cells are annotated with, driven by `ModifierWatcher` — so it is set only while the
     /// chord is actually down.
     var overlay: BarOverlay? {
@@ -87,24 +87,24 @@ final class BarContentView: NSView {
         }
     }
     private var pulseStart = Date()
-    private let tooltip = HoverTooltip()
+    let tooltip = HoverTooltip()
 
     /// Non-zero while a menu is open or a drag is running. Auto-hide waits it out; nothing is worse
     /// than the bar sliding away underneath an open context menu.
-    private var interactionDepth = 0
+    var interactionDepth = 0
     /// Also while the bar has the keyboard, which is the same thing done without the pointer — and
     /// the pointer is then likely nowhere near the bar, which is exactly what auto-hide looks for.
     var isInteracting: Bool { interactionDepth > 0 || keyboardFocus != nil }
 
     /// The cell the keyboard is on, as an index into `items`, while the bar has the keyboard; nil the
     /// rest of the time. See §5.27.
-    private(set) var keyboardFocus: Int?
+    var keyboardFocus: Int?
     /// Asked to give the keyboard back — Escape. Which app it goes back to, and the panel's key
     /// status, are the window controller's business.
     var onLeaveKeyboard: (() -> Void)?
     /// What has been typed towards a name, and when the last of it was.
-    private var typed = ""
-    private var typedAt = Date.distantPast
+    var typed = ""
+    var typedAt = Date.distantPast
     /// A pause longer than this starts a new name rather than continuing the last one.
     static let typingTimeout: TimeInterval = 1
 
@@ -500,7 +500,7 @@ final class BarContentView: NSView {
 
     /// The cell's own icon — except on the Trash while a disk is held over it, which stays Eject
     /// through the rebuilds that go on happening under a drag.
-    private func shownIcon(on view: ItemView) -> NSImage? {
+    func shownIcon(on view: ItemView) -> NSImage? {
         guard view === dropTargetView, dropTargetEjects else { return icon(for: view.item) }
         return IconService.shared.ejectIcon(pointSize: metrics.iconSize, scale: scale)
     }
@@ -531,7 +531,7 @@ final class BarContentView: NSView {
             : settings.tint.color.cgColor
     }
 
-    private func icon(for item: DockItem) -> NSImage? {
+    func icon(for item: DockItem) -> NSImage? {
         switch item.kind {
         case .trash(let isEmpty):
             IconService.shared.trashIcon(isEmpty: isEmpty, pointSize: metrics.iconSize, scale: scale)
@@ -706,7 +706,7 @@ final class BarContentView: NSView {
         }
     }
 
-    private func layoutCaret() {
+    func layoutCaret() {
         guard let index = caretIndex else {
             caret.isHidden = true
             return
@@ -731,420 +731,6 @@ final class BarContentView: NSView {
         return settings.edge.isVertical ? bounds.height - offset : offset
     }
 
-    // MARK: - Hit testing
-
-    private func itemView(at point: NSPoint) -> ItemView? {
-        itemViews.first { $0.frame.contains(point) }
-    }
-
-    /// Keeps the background clickable.
-    ///
-    /// The pin tray and the vibrancy layer are both sized to the whole bar, so left to itself
-    /// `hitTest` hands a click on the empty run to one of them rather than to us. They are
-    /// decoration and answer no events; only the cells are real targets, and they sit above both.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else { return nil }
-        var view: NSView? = hit
-        while let current = view, current !== self {
-            if current is ItemView { return hit }
-            view = current.superview
-        }
-        return view === self ? self : hit
-    }
-
-    /// The bar's own menu, for the empty run a full-width bar leaves beside its cells.
-    ///
-    /// Cells answer for themselves — `ItemView` consumes its own right-click — so anything arriving
-    /// here landed on the background, and the menu is about the bar rather than about a task.
-    override func rightMouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard let menu = delegate?.barContent(self, menuForBackgroundAt: insertionIndex(at: point))
-        else { return }
-
-        beginInteraction()
-        defer { endInteraction() }
-        // Anchored to the bar's inward edge the way a cell's menu is, so it opens over the screen
-        // rather than off it.
-        let location: NSPoint = switch settings.edge {
-        case .bottom: NSPoint(x: point.x, y: bounds.maxY + 4)
-        case .left: NSPoint(x: bounds.maxX + 4, y: point.y)
-        case .right: NSPoint(x: -4, y: point.y)
-        }
-        menu.popUp(positioning: nil, at: location, in: self)
-    }
-
-    /// Insertion index for a drop, measured along the bar's long axis within the row it landed in.
-    private func insertionIndex(at point: NSPoint) -> Int {
-        let row = rowIndex(at: point)
-        guard let range = rowRanges.indices.contains(row) ? rowRanges[row] : rowRanges.last
-        else { return items.count }
-
-        let position = settings.edge.isVertical ? bounds.height - point.y : point.x
-        // Walk the real origins: in full-width mode there is a gap before the trailing group, and a
-        // drop into that gap means "at the end of the main run", not "past the Trash".
-        for index in range where position < cellOrigins[index] + cellLengths[index] / 2 {
-            return index
-        }
-        return range.upperBound
-    }
-
-    /// Which row a point is over, measured the same way `rowBand` places them.
-    private func rowIndex(at point: NSPoint) -> Int {
-        guard metrics.rows > 1, !rowRanges.isEmpty else { return 0 }
-        let across = settings.edge.isVertical ? point.x : bounds.height - point.y
-        let thickness = (settings.edge.isVertical ? bounds.width : bounds.height) / CGFloat(metrics.rows)
-        guard thickness > 0 else { return 0 }
-        return min(rowRanges.count - 1, max(0, Int(across / thickness)))
-    }
-
-    // MARK: - Keyboard
-
-    /// Puts the keyboard on the bar, on the cell of the app in front.
-    ///
-    /// Called before DockHarbor activates, while the cells still say which app is in front: activating
-    /// is what stops them saying it, since from then on the app in front is DockHarbor.
-    func beginKeyboardNavigation() {
-        guard keyboardFocus == nil, let start = BarNavigation.entry(in: items) else { return }
-        typed = ""
-        setKeyboardFocus(start, announce: true)
-    }
-
-    func endKeyboardNavigation() {
-        guard keyboardFocus != nil else { return }
-        keyboardFocus = nil
-        typed = ""
-        for view in itemViews { view.hasKeyboardFocus = false }
-        // The clock's calendar too, which arriving on it by keyboard brings up just as hovering does.
-        hideTooltip()
-        if window?.firstResponder is ItemView { window?.makeFirstResponder(nil) }
-    }
-
-    /// - Parameter announce: whether this is a move the user should hear about. A rebuild that
-    ///   leaves the keyboard where it was is not, and saying so would repeat the cell every time.
-    private func setKeyboardFocus(_ index: Int, announce: Bool) {
-        guard itemViews.indices.contains(index) else { return }
-        keyboardFocus = index
-        for (position, view) in itemViews.enumerated() { view.hasKeyboardFocus = position == index }
-        let view = itemViews[index]
-        if window?.firstResponder !== view { window?.makeFirstResponder(view) }
-        guard announce else { return }
-        NSAccessibility.post(element: view, notification: .focusedUIElementChanged)
-        // The name, for anyone who can see the bar but not tell its icons apart: the same label the
-        // pointer would have brought up.
-        showLabel(for: view)
-    }
-
-    /// Keys arrive at the focused cell and come up the responder chain to here. Anything this does
-    /// not recognise goes on up, to the window, which beeps.
-    override func keyDown(with event: NSEvent) {
-        guard let current = keyboardFocus, itemViews.indices.contains(current) else {
-            super.keyDown(with: event)
-            return
-        }
-        let isTyping = !typed.isEmpty && Date().timeIntervalSince(typedAt) < Self.typingTimeout
-        guard let command = BarKeyCommand.resolve(
-            keyCode: event.keyCode,
-            modifiers: event.modifierFlags,
-            characters: event.characters,
-            edge: settings.edge,
-            isTyping: isTyping)
-        else {
-            super.keyDown(with: event)
-            return
-        }
-        perform(command, from: current, isTyping: isTyping)
-    }
-
-    private func perform(_ command: BarKeyCommand, from current: Int, isTyping: Bool) {
-        if case .type(let characters) = command {
-            typeSelect(characters, from: current, continuing: isTyping)
-            return
-        }
-        typed = ""
-        let view = itemViews[current]
-
-        switch command {
-        case .previous, .next, .first, .last:
-            // Nowhere to go at the ends is not an error, and a beep for it would be one.
-            guard let target = BarNavigation.target(of: command, from: current, in: items) else { return }
-            setKeyboardFocus(target, announce: true)
-
-        case .press(let modifiers):
-            // A click, with the same reading of the modifiers a click gets — so a key that means
-            // nothing on this cell does nothing, as the click would, except say so.
-            guard let action = ClickAction.resolve(modifiers: modifiers, for: view.item) else {
-                NSSound.beep()
-                return
-            }
-            itemView(view, clicked: action)
-
-        case .showMenu:
-            view.showMenu()
-
-        case .leave:
-            onLeaveKeyboard?()
-
-        case .type:
-            break
-        }
-    }
-
-    /// Jumps to the cell whose name starts with what has been typed. Matched against the name
-    /// VoiceOver reads, which is the translated one: the Trash is found by what it is called in the
-    /// language in use.
-    private func typeSelect(_ characters: String, from current: Int, continuing: Bool) {
-        typed = continuing ? typed + characters : characters
-        typedAt = Date()
-        let labels = items.map { CellDescription(item: $0)?.label }
-        guard let target = BarNavigation.match(typed, labels: labels, from: current) else {
-            NSSound.beep()
-            return
-        }
-        if target != current { setKeyboardFocus(target, announce: true) }
-    }
-
-    // MARK: - Accessibility
-
-    /// A list, as the system Dock's own is, so VoiceOver can say how long the bar is and where along
-    /// it a cell stands.
-    override func isAccessibilityElement() -> Bool { true }
-
-    override func accessibilityRole() -> NSAccessibility.Role? { .list }
-
-    override func accessibilityLabel() -> String? { "DockHarbor" }
-
-    override func accessibilityOrientation() -> NSAccessibilityOrientation {
-        settings.edge.isVertical ? .vertical : .horizontal
-    }
-
-    /// The cells, in bar order. Left to itself AppKit lists subviews in the order they were added,
-    /// and a cell made for an app that launched mid-session is added last wherever it sits — so
-    /// VoiceOver would have read the bar in the order its apps were opened.
-    override func accessibilityChildren() -> [Any]? {
-        itemViews.filter { $0.isAccessibilityElement() }
-    }
-
-    // MARK: - Dragging destination
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let point = convert(sender.draggingLocation, from: nil)
-
-        if sender.draggingPasteboard.availableType(from: [.dockharborItem]) != nil {
-            // Rearranging the bar is not carrying something somewhere; nothing should open.
-            cancelSpringLoad()
-            // A disk's own cell carried to the Trash, which is how the Dock ejects one.
-            if let target = itemView(at: point), target.item.isTrash, draggedVolume(sender) != nil {
-                setCaret(nil)
-                setDropTarget(target, ejects: true)
-                return .move
-            }
-            setDropTarget(nil)
-            setCaret(insertionIndex(at: point))
-            return .move
-        }
-
-        let urls = fileURLs(from: sender)
-        guard !urls.isEmpty else {
-            cancelSpringLoad()
-            return []
-        }
-        updateSpringLoad(over: itemView(at: point))
-
-        if let target = itemView(at: point),
-           let action = dropAction(for: urls, on: target.item, mask: sender.draggingSourceOperationMask) {
-            setCaret(nil)
-            if case .eject = action {
-                setDropTarget(target, ejects: true)
-            } else {
-                setDropTarget(action == .refused ? nil : target)
-            }
-            switch action {
-            case .refused: return []
-            case .trash: return .delete
-            // Not `.delete`, which tells the source the items went in the Trash: a disk does not.
-            case .eject: return .generic
-            case .openWith: return .generic
-            // The cursor says which, as Finder's does: a plus for a copy, nothing for a move.
-            case .file(_, .copy): return .copy
-            case .file(_, .move): return .move
-            }
-        }
-
-        setDropTarget(nil)
-        setCaret(insertionIndex(at: point))
-        return .copy
-    }
-
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        cancelSpringLoad()
-        setCaret(nil)
-        setDropTarget(nil)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let point = convert(sender.draggingLocation, from: nil)
-        defer {
-            cancelSpringLoad()
-            setCaret(nil)
-            setDropTarget(nil)
-        }
-
-        if let id = sender.draggingPasteboard.string(forType: .dockharborItem),
-           let item = items.first(where: { $0.id == id }) {
-            if let target = itemView(at: point), target.item.isTrash, let volume = item.volume {
-                delegate?.barContent(self, eject: [volume])
-            } else {
-                delegate?.barContent(self, didMove: item, toVisualIndex: insertionIndex(at: point))
-            }
-            return true
-        }
-
-        let urls = fileURLs(from: sender)
-        guard !urls.isEmpty else { return false }
-
-        if let target = itemView(at: point),
-           let action = dropAction(for: urls, on: target.item, mask: sender.draggingSourceOperationMask) {
-            switch action {
-            case .refused:
-                return false
-            case .file(let folder, let operation):
-                delegate?.barContent(self, didDropFiles: urls, into: folder, operation: operation)
-            case .openWith, .trash:
-                delegate?.barContent(self, didDropFiles: urls, on: target.item)
-            case .eject(let volumes):
-                delegate?.barContent(self, eject: volumes)
-            }
-            return true
-        }
-
-        delegate?.barContent(self, didDropFiles: urls, atVisualIndex: insertionIndex(at: point))
-        return true
-    }
-
-    /// A drag that is let go of without being dropped here — or cancelled with Escape — ends
-    /// without `draggingExited` when the pointer is still over the bar.
-    override func draggingEnded(_ sender: NSDraggingInfo) {
-        cancelSpringLoad()
-    }
-
-    /// Starts the spring-loading delay when a file drag arrives on a cell that opens, and
-    /// abandons it when the drag moves off — see `SpringLoad`.
-    private func updateSpringLoad(over view: ItemView?) {
-        let id = view.flatMap { $0.item.springsOpen ? $0.item.id : nil }
-        let previous = springLoad.target
-        let arm = springLoad.hover(id)
-        if springLoad.target != previous {
-            springTimer?.invalidate()
-            springTimer = nil
-        }
-        guard arm, let id, let delay = SpringLoad.delay() else { return }
-
-        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.spring(id) }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        springTimer = timer
-    }
-
-    private func spring(_ id: String) {
-        springTimer = nil
-        guard springLoad.fire(id), let item = items.first(where: { $0.id == id }) else { return }
-        delegate?.barContent(self, springOpen: item)
-    }
-
-    private func cancelSpringLoad() {
-        springTimer?.invalidate()
-        springTimer = nil
-        springLoad.reset()
-    }
-
-    private enum DropAction: Equatable {
-        case openWith, trash
-        case eject([MountedVolume])
-        case file(URL, FolderDrop.Operation)
-        /// The cell is the target, and there is nothing to do: a file onto the folder it is already
-        /// in, or a folder onto itself. Finder shows no operation for those, and neither does this.
-        case refused
-    }
-
-    /// Dropping on the Trash always trashes. Dropping on an app opens the files with it — except
-    /// when the payload is itself an application, where "open an app with an app" is meaningless
-    /// and the user plainly meant to pin it. Dropping on a folder moves or copies the files into it,
-    /// as Finder would; an application goes in too, since a folder is where one is installed.
-    ///
-    /// Disks dropped on the Trash eject instead, as in the Dock — all of them, or none: a drop that
-    /// mixes a disk with files is refused, as is the startup disk, which cannot go either way. A
-    /// disk's cell takes files as a folder does, unless it is read-only.
-    private func dropAction(for urls: [URL], on item: DockItem, mask: NSDragOperation) -> DropAction? {
-        if item.isTrash {
-            if let volumes = MountedVolume.ejectsOnTrash(urls, volume: MountedVolume.init(url:)) {
-                return .eject(volumes)
-            }
-            let isVolume = { (url: URL) in
-                (try? url.resourceValues(forKeys: [.isVolumeKey]))?.isVolume == true
-            }
-            return urls.contains(where: isVolume) ? .refused : .trash
-        }
-        if case .folder(let url) = item.kind { return folderDrop(of: urls, into: url, mask: mask) }
-        if case .volume(let volume) = item.kind {
-            return volume.isReadOnly ? .refused : folderDrop(of: urls, into: volume.url, mask: mask)
-        }
-        guard item.isApp else { return nil }
-        let allApplications = urls.allSatisfy { $0.pathExtension == "app" }
-        return allApplications ? nil : .openWith
-    }
-
-    /// A folder that is gone is no target: the drop falls through to pinning beside it.
-    private func folderDrop(of urls: [URL], into url: URL, mask: NSDragOperation) -> DropAction? {
-        // Both sides resolved the same way, so a path through a symlink and the path it points at
-        // compare equal — the parent check and the folder-into-itself check both depend on it.
-        let folder = url.resolvingSymlinksInPath()
-        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return nil }
-        let sources = urls.map { $0.resolvingSymlinksInPath() }
-        let volume = { (url: URL) in
-            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
-        }
-        let target = volume(folder)
-        let sameVolume = target != nil && sources.allSatisfy { volume($0) == target }
-        return FolderDrop.operation(for: sources, into: folder, mask: mask, sameVolume: sameVolume)
-            .map { .file(folder, $0) } ?? .refused
-    }
-
-    private func fileURLs(from sender: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let objects = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options)
-        return (objects as? [URL]) ?? []
-    }
-
-    private func setCaret(_ index: Int?) {
-        guard caretIndex != index else { return }
-        caretIndex = index
-        layoutCaret()
-    }
-
-    /// - Parameter ejects: the target is the Trash and the drag is disks, so it shows Eject until
-    ///   the drag moves off — the Dock's cue that letting go ejects rather than deletes.
-    private func setDropTarget(_ view: ItemView?, ejects: Bool = false) {
-        guard dropTargetView !== view || dropTargetEjects != ejects else { return }
-        if let previous = dropTargetView {
-            previous.isDropTarget = false
-            if dropTargetEjects { previous.icon = icon(for: previous.item) }
-        }
-        dropTargetView = view
-        dropTargetEjects = ejects && view != nil
-        view?.isDropTarget = true
-        if let view, dropTargetEjects { view.icon = shownIcon(on: view) }
-    }
-
-    /// The disk whose own cell is being dragged, if that is what this drag is.
-    private func draggedVolume(_ sender: NSDraggingInfo) -> MountedVolume? {
-        guard let id = sender.draggingPasteboard.string(forType: .dockharborItem) else { return nil }
-        return items.first { $0.id == id }?.volume
-    }
 }
 
 /// The slabs behind the pinned launchers.
@@ -1166,118 +752,3 @@ private final class PinTrayView: NSView {
     }
 }
 
-// MARK: - ItemViewDelegate
-
-extension BarContentView {
-    /// Where the Apps Menu launcher should hang from, for a caller that has no click to take it
-    /// from — the hot key. In this view's own coordinates, so a bar part-way through sliding out
-    /// still reports where the cell is going to be rather than where it currently is.
-    ///
-    /// The cell itself when the bar has one, so the panel opens exactly where clicking would put it.
-    /// When the Apps Menu cell is switched off there is no button to point at, and the launcher
-    /// falls back to the bar's leading end.
-    var appsMenuAnchorInBar: NSRect {
-        guard let view = itemViews.first(where: { $0.item.isAppsMenu }) else {
-            return NSRect(x: bounds.minX, y: bounds.minY, width: 1, height: bounds.height)
-        }
-        return view.frame
-    }
-}
-
-extension BarContentView: ItemViewDelegate {
-    func itemViewBeginInteraction(_ view: ItemView) { beginInteraction() }
-    func itemViewEndInteraction(_ view: ItemView) { endInteraction() }
-
-    func activateVisibleSlot(_ slot: Int) -> Bool {
-        guard let view = itemViews.first(where: { $0.item.slotNumber == slot }) else { return false }
-        itemView(view, clicked: .activate)
-        return true
-    }
-
-    func itemView(_ view: ItemView, clicked action: ClickAction) {
-        // Only the plain click opens something here. ⌘-clicking a folder means "show me where this
-        // is", which is a thing to do *instead of* opening its stack, not before it.
-        if action == .activate {
-            // The launcher owns a window rather than a menu, so it outlives this call and reports
-            // back when it goes away; everything else here is synchronous.
-            if view.item.isAppsMenu {
-                let opened = delegate?.barContent(
-                    self, showLauncherAt: view.screenFrame, onDismiss: { [weak self] in self?.endInteraction() })
-                if opened == true { beginInteraction() }
-                return
-            }
-            // A pinned folder is a stack: it opens a list on a plain click rather than launching.
-            if view.item.opensMenuOnClick,
-               let menu = delegate?.barContent(self, stackMenuFor: view.item) {
-                view.present(menu)
-                return
-            }
-        }
-        delegate?.barContent(self, perform: action, on: view.item)
-    }
-
-    func itemView(_ view: ItemView, scrolledBy step: Int) {
-        // The label names the window that was under the pointer, which is about to change.
-        tooltip.hide()
-        delegate?.barContent(self, stepWindowsOf: view.item, by: step)
-    }
-
-    func itemViewMenu(for view: ItemView) -> NSMenu? {
-        delegate?.barContent(self, menuFor: view.item)
-    }
-
-    func itemViewShouldBeginDrag(_ view: ItemView) -> Bool {
-        // Window buttons reorder within their own app (and move the app when dragged clear of it),
-        // so they are draggable too — they just have nothing to pin.
-        !view.item.isTrash && !view.item.isAppsMenu
-    }
-
-    func itemViewDraggedOutOfBar(_ view: ItemView, at screenPoint: NSPoint) {
-        delegate?.barContent(self, didDragOutOfBar: view.item, at: screenPoint)
-    }
-
-    func itemView(_ view: ItemView, hoverChanged isHovered: Bool) {
-        guard isHovered, !isInteracting else {
-            tooltip.hide()
-            calendar.hide()
-            return
-        }
-        showLabel(for: view)
-    }
-
-    /// What resting on a cell brings up: the pointer's hover, or the keyboard arriving on it.
-    fileprivate func showLabel(for view: ItemView) {
-        guard let window else { return }
-
-        // The clock answers with a month rather than a line of text: "Thursday 3 September" is
-        // already on the bar, and what you actually want from a clock you are pointing at is the
-        // rest of the month around it.
-        if view.item.isClock {
-            tooltip.hide()
-            calendar.appearance = settings.appearance.nsAppearance
-            calendar.schedule(
-                beside: window.convertToScreen(convert(view.frame, to: nil)),
-                edge: settings.edge,
-                on: window.screen)
-            return
-        }
-        calendar.hide()
-        // The closure is only called once the pointer has rested on the cell, so sweeping the bar
-        // captures nothing; see `HoverTooltip.schedule`.
-        let item = view.item
-        // The bar shows how far along; the label is the only place that can say how far along
-        // *what*, and it is where somebody who has not worked out what the bar means finds out.
-        let title = view.progress?.detail.map { "\(item.hoverTitle) — \($0)" } ?? item.hoverTitle
-        tooltip.schedule(
-            title,
-            beside: window.convertToScreen(convert(view.frame, to: nil)),
-            edge: settings.edge,
-            on: window.screen,
-            preview: settings.windowPreviews
-                ? { [weak self] in
-                    guard let self else { return nil }
-                    return await self.delegate?.barContent(self, previewFor: item)
-                }
-                : nil)
-    }
-}

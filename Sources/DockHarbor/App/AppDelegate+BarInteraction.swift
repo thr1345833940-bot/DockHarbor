@@ -1,0 +1,153 @@
+import AppKit
+import TrashKit
+
+// MARK: - Bar interaction
+
+extension AppDelegate: BarContentViewDelegate {
+    func barContent(_ view: BarContentView, perform action: ClickAction, on item: DockItem) {
+        switch action {
+        case .activate: model.press(item)
+        case .revealInFinder: model.revealInFinder(item)
+        case .toggleHide: model.hide(item)
+        case .showOnly: model.showOnly(item)
+        case .quit: model.quit(item)
+        case .forceRelaunch: model.forceRelaunch(item)
+        case .closeWindow: model.close(item)
+        }
+    }
+
+    func barContent(_ view: BarContentView, stackMenuFor item: DockItem) -> NSMenu? {
+        if item.isOverflow {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            menu.minimumWidth = 220
+            let scale = view.window?.backingScaleFactor ?? 2
+            for hidden in model.overflowItems {
+                let entry = action(hidden.displayName, hidden, #selector(openHiddenItem(_:)))
+                entry.image = hidden.url.map {
+                    IconService.shared.icon(
+                        for: $0, key: hidden.iconOverrideKey, pointSize: 22, scale: scale)
+                }
+                menu.addItem(entry)
+            }
+            return menu
+        }
+        if item.isApp, item.isRunning, item.windowCount > 1, !item.isPinLauncher {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            menu.minimumWidth = 180
+            addWindowChoices(to: menu, references: windowChoices(for: item), toggles: true)
+            // A stale app count has no targets; do not fall through to cycling an arbitrary window.
+            return menu
+        }
+        guard case .folder(let url) = item.kind else { return nil }
+        return stacks.menu(for: url, sort: item.stackSort)
+    }
+
+    func barContent(
+        _ view: BarContentView, showLauncherAt anchor: NSRect, onDismiss: @escaping () -> Void
+    ) -> Bool {
+        launcher.toggle(
+            anchor: anchor, edge: coordinator.edge(for: view.window), screen: view.window?.screen,
+            barFrame: coordinator.launcherBarFrame(for: view.window), returningTo: coordinator.keyboardReturnApp, onDismiss: onDismiss)
+    }
+
+    func barContent(_ view: BarContentView, didMove item: DockItem, toVisualIndex index: Int) {
+        // Arranging something by hand is a statement that you want it arranged by hand. Without
+        // this the drop would be saved to disk and then immediately sorted away, which looks like
+        // the bar refusing to move.
+        if settings.sortOrder != .manual {
+            var updated = settings
+            updated.sortOrder = .manual
+            apply(updated)
+        }
+        model.move(item, toVisualIndex: modelIndex(of: index, on: view))
+    }
+
+    func barContent(_ view: BarContentView, didDropFiles urls: [URL], on item: DockItem) {
+        model.open(urls, with: item)
+    }
+
+    func barContent(
+        _ view: BarContentView, didDropFiles urls: [URL], into folder: URL, operation: FolderDrop.Operation
+    ) {
+        Task {
+            let failures = await FileMover.file(urls, into: folder, operation: operation)
+            guard !failures.isEmpty else { return }
+            // A move that did not happen is worth more than a beep: the file is not where the user
+            // let go of it, and only this can say where it still is and why.
+            NSApp.activate()
+            let alert = NSAlert()
+            let name = FileManager.default.displayName(atPath: folder.path)
+            alert.messageText = operation == .move
+                ? String(
+                    localized: "Not everything could be moved to “\(name)”.",
+                    comment: "Alert title after a drop on a pinned folder failed for some files; the folder's name")
+                : String(
+                    localized: "Not everything could be copied to “\(name)”.",
+                    comment: "Alert title after a drop on a pinned folder failed for some files; the folder's name")
+            alert.informativeText = failures.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")
+            alert.runModal()
+        }
+    }
+
+    func barContent(_ view: BarContentView, eject volumes: [MountedVolume]) {
+        eject(volumes)
+    }
+
+    func barContent(_ view: BarContentView, stepWindowsOf item: DockItem, by step: Int) {
+        guard settings.scrollStepsWindows else { return }
+        model.stepWindows(item, by: step)
+    }
+
+    func barContent(_ view: BarContentView, springOpen item: DockItem) {
+        model.springOpen(item)
+    }
+
+    func barContent(_ view: BarContentView, didDropFiles urls: [URL], atVisualIndex index: Int) {
+        var offset = 0
+        let start = modelIndex(of: index, on: view)
+        for url in urls where model.pin(url: url, atVisualIndex: start + offset) {
+            offset += 1
+        }
+    }
+
+    /// Translates a drop position on one bar into a position in the model's strip.
+    ///
+    /// They are the same list in every mode but `ScreenMode.perDisplay`, where a bar shows only the
+    /// tasks whose windows are on its display and so numbers its cells differently to the model.
+    /// Dropping before a cell means dropping before that same cell in the strip; past the last one
+    /// means the end, which is where the unfiltered trailing group already is.
+    func modelIndex(of index: Int, on view: BarContentView) -> Int {
+        guard index < view.items.count else { return model.items.count }
+        let item = view.items[index]
+        let id = item.groupedWindows.first?.id ?? item.id
+        return model.items.firstIndex { $0.id == id } ?? model.items.count
+    }
+
+    /// The window a cell stands for: the one it *is* for a window button, or the app's focused
+    /// window for an app — the one the user would name if asked what the app is showing, which is
+    /// the same window the hover title already describes.
+    func barContent(_ view: BarContentView, previewFor item: DockItem) async -> NSImage? {
+        guard settings.windowPreviews else { return nil }
+        guard let reference = previewTarget(for: item) else { return nil }
+        return await previews.preview(for: reference)
+    }
+
+    private func previewTarget(for item: DockItem) -> WindowRef? {
+        if let window = item.windowReference { return window }
+        guard let pid = item.pid else { return nil }
+        let windows = item.groupedWindows.isEmpty ? windowInfo.windows(for: pid) : windowChoices(for: item)
+        // Unreachable stand-ins name a window we hold nothing for; there is nothing to capture.
+        return (windows.first(where: \.isFocused) ?? windows.first).flatMap {
+            $0.isReachable ? $0 : nil
+        }
+    }
+
+    func barContent(_ view: BarContentView, didDragOutOfBar item: DockItem, at screenPoint: NSPoint) {
+        _ = screenPoint
+        guard item.isPinned else { return }
+        model.unpin(item)
+    }
+
+}

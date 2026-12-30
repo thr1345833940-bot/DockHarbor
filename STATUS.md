@@ -144,3 +144,14 @@
 - 轻量可测接缝与历史告警清零：为 `DockModel`（点击激活快照/URL 覆写）、`WindowService.performAXRaiseOrMain`、`WindowInfoService`（`startImmediately` 与可注入扫描/激活钩子）与 `LauncherGridView` 补齐零行为变更测试接缝；将 `BadgeService` / `ProgressService` 文件变更指纹由 `Double` mtime 升级为 `ConfigFileStamp`（`sec`/`nsec`/`size`/`inode`），彻底避免浮点精度与同刻覆写漏检；修复 `VolumeService.swift` 的 `String(cString:)` 弃用警告及 2 处测试告警，达成全仓 Debug / Test / Release 零警告。
 - 新增 4 套回归测试套件：`DockInteractionStateTests`（完整合并/分窗 × 单窗/多窗 × 前台/后台 × 正常/最小化/不可达/隐藏点击矩阵 + `AXRaise → AXMain` 回退）、`LauncherDragStateMachineTests`（`<120ms` 快拖动画、合并区 `<300ms` vs `>=300ms`、弹窗拖出 `<280ms` 取消 vs `>=280ms` `outsideArmed` 锁定回移）、`FolderPopupLayoutTests`（0–50 应用全档位弹性列数、四角及滚动视口 Clamp、极窄屏与 `anchorNormalized` 边界）、`BackgroundResourcePolicyTests`（无配置文件零轮询、`WindowInfoService` 高频激活 4 连跳合并防抖与单 PID 失效不丢弃同批结果）。
 - 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 与 `swift test` 零警告通过，全部 **809 项**测试通过（769 应用 + 26 DockPrefsKit + 14 TrashKit）；作为大文件结构拆分前的本地基线提交。
+
+## 6 个核心大文件零行为变更结构拆分
+
+- 在本地基线提交 `2a18de9` 之上，按职责与现有 `MARK`/`extension` 边界将 6 个超千行核心文件无损拆分为 25 个同模块 Swift 文件（严格不夹带任何业务逻辑变更，仅放宽跨分片必要成员可见性）：
+  - `AppDelegate`（1,835 行 → 5 文件）：`AppDelegate.swift`（580）、`AppDelegate+BarInteraction.swift`（153）、`AppDelegate+BarMenus.swift`（620）、`AppDelegate+BarMenuActions.swift`（314）、`AppDelegate+PreferencesAndStatus.swift`（183）。
+  - `LauncherPanelController`（1,743 行 → 4 文件）：`LauncherPanelController.swift`（849）、`LauncherPanelController+Table.swift`（192）、`LauncherPanelController+DesktopActions.swift`（615）、`LauncherPanelControls.swift`（95）。
+  - `LauncherGridView`（1,594 行 → 4 文件）：`LauncherGridView.swift`（317）、`LauncherGridView+FolderPopup.swift`（317）、`LauncherGridView+Dragging.swift`（665）、`LauncherGridTileViews.swift`（332）。
+  - `PreferencesView`（1,456 行 → 6 文件）：`PreferencesView.swift`（93）、`PreferencesAppearancePane.swift`（206）、`PreferencesContentsPane.swift`（343）、`PreferencesBehaviourPane.swift`（545）、`PreferencesGeneralPane.swift`（234）、`PreferencesLauncherPane.swift`（51）。
+  - `WindowService`（1,301 行 → 3 文件）：`WindowModels.swift`（117）、`WindowService.swift`（804）、`WindowService+Scanning.swift`（388）。
+  - `BarContentView`（1,283 行 → 3 文件）：`BarContentView.swift`（754）、`BarContentView+KeyboardAndA11y.swift`（197）、`BarContentView+DragAndDrop.swift`（341）。
+- 验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` 与 `swift test` 均零警告通过，全部 **809 项**测试 100% 通过（769 应用 + 26 DockPrefsKit + 14 TrashKit）；将同步完成本地提交并覆盖安装 Release 版本至 `~/Applications/DockHarbor.app`。
