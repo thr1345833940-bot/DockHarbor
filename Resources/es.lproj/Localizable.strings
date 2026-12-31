@@ -34,7 +34,6 @@
 "Add Separator" = "Añadir separador";
 "Add apps from All Apps or use the desktop menu." = "Añade apps desde Todas las apps o desde el menú del escritorio.";
 "Add to Desktop" = "Añadir al escritorio";
-"Add to Medium Apps" = "Añadir a apps ocasionales";
 "All" = "Todo";
 "All Apps" = "Todas las apps";
 "All Displays" = "Todas las pantallas";
@@ -228,7 +227,6 @@
 "Material" = "Material";
 "Maximised windows stop short of the bar." = "Las ventanas maximizadas dejan libre la zona de la barra.";
 "Medical" = "Medicina";
-"Medium Apps" = "Apps ocasionales";
 "Menu" = "Menú";
 "Menu-bar apps have no Dock cell of their own, so a window one of them opens — its settings, usually — can only be got back to by finding it on screen. This gives such an app a cell for as long as the window is open, and takes it away again when the window closes. DockHarbor's own settings window is included. Only ordinary windows count: menu-bar icons, popovers and panels that float above your work do not, so an app that is merely running stays hidden." = "Las apps de la barra de menús no suelen tener elemento en el Dock. Esta opción les da uno mientras tienen una ventana normal abierta, incluidos los ajustes de DockHarbor. Se excluyen iconos de menús, ventanas emergentes y paneles flotantes.";
 "Metrics" = "Métricas";
@@ -319,7 +317,6 @@
 "Remove Separator" = "Eliminar separador";
 "Remove from Bar" = "Quitar de la barra";
 "Remove from Desktop" = "Quitar del escritorio";
-"Remove from Medium Apps" = "Quitar de apps ocasionales";
 "Rename" = "Renombrar";
 "Rename Folder" = "Renombrar carpeta";
 "Rename “%@”" = "Renombrar «%@»";
@@ -682,3 +679,29 @@
 "Unpin panel" = "Desfijar panel";
 "Power Options" = "Opciones de energía";
 "Open Tool Configuration Folder" = "Abrir carpeta de configuración de herramientas";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ Fijar";
+"Add CLI Tool" = "Añadir herramienta CLI";
+"Add tool" = "Añadir herramienta";
+"CLI workbench" = "Entorno CLI";
+"Config folder" = "Carpeta de configuración";
+"Done" = "Listo";
+"Done Editing Layout" = "Terminar edición de diseño";
+"Done editing layout" = "Terminar edición de diseño";
+"Drag to reorder · Click corner to resize" = "Arrastra para ordenar · Haz clic en la esquina para cambiar el tamaño";
+"Edit Tile Layout" = "Editar diseño de mosaicos";
+"Edit layout" = "Editar diseño";
+"Key Lock" = "Bloqueo";
+"Manage Built-in Tools…" = "Gestionar herramientas integradas…";
+"Manage built-in tools" = "Gestionar herramientas integradas";
+"Native tools" = "Herramientas integradas";
+"No matching native tools" = "No hay herramientas integradas que coincidan";
+"No running native tools" = "No hay herramientas integradas en ejecución";
+"Pinned" = "Fijada";
+"Reset toolbox layout" = "Restablecer diseño de la caja de herramientas";
+"Scroll" = "Rueda";
+"Switch tile size" = "Cambiar tamaño del mosaico";
+"Tile size" = "Tamaño del mosaico";
+"Unpinned" = "Sin fijar";
+"Show All" = "Mostrar todo";

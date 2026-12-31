@@ -54,7 +54,7 @@ enum LocalizableScan {
     /// Argument labels whose literal is never a key: a symbol name, an identifier, the translator's
     /// comment, or a string the author explicitly marked as not for translation.
     private static let skippedLabels = [
-        "verbatim:", "systemName:", "systemSymbolName:", "accessibilityDescription:",
+        "verbatim:", "systemImage:", "systemName:", "systemSymbolName:", "accessibilityDescription:",
         "identifier:", "named:", "forKey:", "comment:", "table:", "tableName:", "bundle:",
         "value:", "key:",
     ]
@@ -84,7 +84,7 @@ enum LocalizableScan {
                     // shortcut starts with one ("⌘ shortcuts belong to…"), and without them such a
                     // sentence went uncatalogued with nothing to say so.
                     guard let first = literal.pattern.first,
-                          first.isLetter || "“⌃⌥⇧⌘".contains(first) || first == interpolation
+                          literal.label == "localized:" || first.isLetter || "“⌃⌥⇧⌘".contains(first) || first == interpolation
                     else { continue }
                     guard literal.pattern.count > 1 else { continue }
                     found.insert(

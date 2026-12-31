@@ -7,6 +7,8 @@ protocol BarContentViewDelegate: AnyObject {
     func barContent(_ view: BarContentView, stackMenuFor item: DockItem) -> NSMenu?
     /// - Returns: `true` if the launcher opened; `false` if this click dismissed an open one.
     func barContent(_ view: BarContentView, showLauncherAt anchor: NSRect, onDismiss: @escaping () -> Void) -> Bool
+    /// - Returns: `true` if the hidden-apps drawer opened; `false` if this click dismissed an open one.
+    func barContent(_ view: BarContentView, showHiddenAppsAt anchor: NSRect, onDismiss: @escaping () -> Void) -> Bool
     func barContent(_ view: BarContentView, menuFor item: DockItem) -> NSMenu
     func barContent(_ view: BarContentView, menuForBackgroundAt index: Int) -> NSMenu
     func barContent(_ view: BarContentView, didMove item: DockItem, toVisualIndex index: Int)
@@ -24,6 +26,14 @@ protocol BarContentViewDelegate: AnyObject {
     /// A thumbnail of the window this cell stands for, or `nil` when there is none to be had —
     /// previews switched off, the permission missing, or the cell is not a window at all.
     func barContent(_ view: BarContentView, previewFor item: DockItem) async -> NSImage?
+}
+
+extension BarContentViewDelegate {
+    func barContent(
+        _ view: BarContentView, showHiddenAppsAt anchor: NSRect, onDismiss: @escaping () -> Void
+    ) -> Bool {
+        false
+    }
 }
 
 /// The strip itself: background material, laid-out cells, insertion caret, drop handling.
@@ -248,9 +258,6 @@ final class BarContentView: NSView {
     /// Icon-only width: the floor every cell is entitled to.
     private func minimumLength(for item: DockItem) -> CGFloat {
         if item.isSeparator { return metrics.separatorLength }
-        if item.isOverflow {
-            return metrics.iconSize + metrics.itemSpacing + 14 * settings.barSize.multiplier
-        }
         // The clock is text, and text that has been truncated tells you the wrong time. Its floor
         // is what it actually needs, so it is never the cell that gives way.
         if item.isClock { return clockLength() }
@@ -434,7 +441,7 @@ final class BarContentView: NSView {
             if let existing = reusable[item.id]?.first {
                 reusable[item.id]?.removeFirst()
                 let iconIdentityChanged = existing.item.kind != item.kind
-                    || existing.item.isMediumAppsFolder != item.isMediumAppsFolder
+                    || existing.item.overflowPreviewURLs != item.overflowPreviewURLs
                 existing.item = item
                 existing.edge = settings.edge
                 existing.metrics = metrics
@@ -537,6 +544,12 @@ final class BarContentView: NSView {
         layer?.backgroundColor = settings.material.usesVibrancy
             ? NSColor.clear.cgColor
             : settings.tint.color.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            separatorLine.layer?.backgroundColor = (isDark
+                ? NSColor.white.withAlphaComponent(0.13)
+                : NSColor.black.withAlphaComponent(0.08)).cgColor
+        }
     }
 
     func icon(for item: DockItem) -> NSImage? {
@@ -548,9 +561,10 @@ final class BarContentView: NSView {
                 pointSize: metrics.iconSize, scale: scale, appearance: effectiveAppearance)
         case .overflow:
             IconService.shared.overflowIcon(
-                pointSize: metrics.iconSize, scale: scale, name: item.displayName)
-        case .folder(let url) where item.isMediumAppsFolder:
-            IconService.shared.mediumAppsIcon(folder: url, pointSize: metrics.iconSize, scale: scale)
+                urls: item.overflowPreviewURLs,
+                pointSize: metrics.iconSize,
+                scale: scale,
+                appearance: effectiveAppearance)
         case .separator:
             nil
         default:

@@ -8,7 +8,7 @@
 
 ## 当前功能与取舍
 
-- Dock 的固定入口与带标题的运行窗口分区，已隐藏的运行应用统一收进栏末尾的“已隐藏的应用”折叠菜单；支持原有中频文件夹（按标准路径精确识别，避免同名普通文件夹被误判）、全屏悬停显示和多屏策略。
+- Dock 的固定入口与带标题的运行窗口分区，采用非活跃轻底 / 悬停 / 前台磨砂亮卡三层状态层级；已隐藏的运行应用统一收进栏末尾的 2×2 磨砂“已隐藏的应用”抽屉（支持独立宫格浮层、悬停快捷退出、全部显示，以及与废纸篓在最右侧拖拽换位）；中频应用已从底栏与右键菜单软退场（保留底层兼容接口）；支持全屏悬停显示和多屏策略。
 - 分屏幕独立设置（`Model/DisplaySettings.swift`、`Services/ScreenMetrics.swift`、`Windowing/ScreenCoordinator.swift`、`UI/PreferencesView.swift`）：物理屏按硬件 UUID 持久化，Splits 虚拟屏（`vendorID = 0xEEEE`）按稳定名称键持久化（同名冲突回退 UUID），因此同时支持多物理屏与 Splits 虚拟分屏，且调整 Splits 比例或合并/拆分后自动恢复各自设置；逐屏支持独立覆盖显示/隐藏、停靠边缘、宽度模式、缩放比例、图标/标签样式、自动隐藏与仅本屏窗口过滤。
 - 多屏工具栏局部刷新与低开销重绘（`Windowing/BarWindowController.swift`、`UI/BarContentView.swift`、`UI/ItemView.swift`、`Services/IconService.swift`）：按屏幕更新签名跳过未变更显示器，按布局签名区分焦点/角标等纯状态更新与布局变更（焦点切换不再重排或重设窗口 frame/z-order）；`ItemView` 全部绘制属性补齐 `!= oldValue` 变更检查、复用段落样式并缓存标签测高；`BarContentView` 对未变更复用项跳过重复图标查询且仅在子视图增删时调整 z-order；`IconService` 修复中频文件夹图标绕过缓存 `stat()` 并支持启动面板 48pt 图标后台预热。
 - 跨屏应用窗口避让与主线程 AX 解耦（`Model/WindowClearance.swift`、`Services/WindowClearanceService.swift`、`Services/WindowService.swift`、`Services/WindowInfoService.swift`、`Services/FullScreenMonitor.swift`、`Services/SpaceWindowService.swift`、`Model/DockModel.swift`）：
@@ -232,3 +232,44 @@
 - 本地使用 Xcode 工具链运行 make test，845/845 通过，无编译警告；直接运行 swift test --filter ptyHasControllingTerminalAndAcceptsInput 也通过。远端 CI 结果见本次提交对应 Actions 运行。
 - 首次远端复验 PTY 通过，另有进程组清理和废纸篓主线程响应测试因 CI 调度延迟失败。进程组测试改为显式文件同步，避免子进程在测试发出停止请求前自然退出；状态等待超时现在明确失败。废纸篓测试保留阻塞发送器与主线程释放契约，放宽调度时限。本地全量 845 项及两项定向复验通过。
 - 第二次远端复验上述三项均通过，但五项其他异步服务用例在高负载下错过时限。CI 明确传入 --no-parallel，降低 AppKit、文件监听及子进程集成测试之间的竞争；本地默认执行方式保留。使用相同 CI 参数 make test SWIFT_TEST_FLAGS=--no-parallel 本地全量 845/845 通过。
+
+## 工具箱混排界面复审与安装（2026-12-31）
+
+- 本轮工作区新增 1×1 / 2×1 / 2×2 工具卡片混排、尺寸偏好、工具目录、编辑布局及运行中筛选。复审修复四项问题：卡片拖拽由 AppKit 拖拽会话结束回调清理，目标离开不提前释放面板保护，拒绝外部无关文本拖入，退出编辑或关闭面板统一清理；工具箱筛选栏复用紧凑换行策略，隐藏筛选栏不约束其他页面；紧凑卡片提供选项按钮与右键菜单；本地化扫描识别显式标记的标点开头键并忽略 SF Symbol 名称。
+- 新增四项测试，覆盖拖拽状态与排序契约、紧凑卡片选项可用且无运行实例、窄宽布局及筛选状态保留、本地化扫描。定向测试通过，全量 make test SWIFT_TEST_FLAGS=--no-parallel **851/851**（784 DockHarbor + 27 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），无编译警告；六语言键集、源字符串覆盖及 Info.plist/strings lint、git diff --check 通过。
+- 原固定签名 Release 构建成功，新旧 designated requirement 一致，严格签名校验通过，覆盖安装后产物校验一致，LaunchServices 诊断确认辅助功能、屏幕录制及废纸篓 Automation 权限保留。旧版已备份。实际卡片拖放/取消、紧凑卡片菜单与不同语言窗口观感仍待实机操作验收。本轮未提交、未推送。
+
+## 启动器内容区零高度回归修复（2026-12-31）
+
+- 本机启动器桌面内容空白，原布局文件仍完整（71 项、71 坐标）。实机 AX 检查定位到高面板下 scroll area 高度为 0，图标依然存在。旧代码新增回归用例复现此问题。顶部与底部分隔线增加必需的 1pt 高度约束；工具箱 NSHostingView 禁用内容驱动的尺寸约束，由宿主面板管理实际可视区。
+- 新增 71 项桌面夹具的高面板/三页切换测试，旧版失败、修复后通过，验证分隔线高度、滚动区域几何与图标交集。全量 make test SWIFT_TEST_FLAGS=--no-parallel **852/852**（785 DockHarbor + 27 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），六语言及 plist lint、git diff --check 通过，无编译警告。
+- 固定签名 Release 覆盖安装并启动，严格签名及新旧 requirement 一致，安装二进制与构建产物校验一致，辅助功能、屏幕录制和废纸篓 Automation 权限保留。实机再次呼出同尺寸 740×1052 面板，AX 确认滚动区域恢复为 740×907，71 项布局及位置仍完整。旧安装和布局文件已备份。未提交、未推送。
+
+## 最新工作区测试与覆盖安装（2026-12-31）
+
+- 对当前未提交的启动器与工具箱 UI 版本重新运行 `make test SWIFT_TEST_FLAGS=--no-parallel`，852/852 通过，六语言与配置检查通过，构建无编译警告。Release 构建成功。
+- 使用原固定本地签名覆盖安装至 `~/Applications/DockHarbor.app`，旧版备份至本机 Previous Builds 目录。严格签名验证通过，designated requirement 与原安装一致，安装二进制 SHA-256 与构建产物一致。
+- LaunchServices 启动成功，诊断确认辅助功能、屏幕录制及废纸篓自动化授权仍有效。真实拖拽、窄面板与多屏交互待用户实测。未提交、未推送。
+
+## 新版底栏工作区重装（2026-12-31）
+
+- 首次全量测试发现中频应用右键菜单移除后遗留两条无引用文案，已在六语言资源中同步清理。重跑 `make test SWIFT_TEST_FLAGS=--no-parallel`，852/852 通过，plist/strings lint 和 diff 检查通过，无编译警告。
+- 原固定签名 Release 构建并覆盖安装，旧版已备份。严格签名与二进制一致性检查通过，LaunchServices 启动和诊断确认辅助功能、屏幕录制、废纸篓自动化权限保留。未提交、未推送。
+
+## 贴底满宽底栏精修与隐藏应用宫格抽屉（2026-12-31）
+
+- **贴底满宽底栏四项视觉精修与最右侧拖拽换位**（`Model/Settings.swift`、`Model/DockItem.swift`、`Model/DockModel.swift`、`Services/IconService.swift`、`UI/ItemView.swift`、`UI/BarContentView.swift`、`UI/BarContentView+DragAndDrop.swift`、`App/AppDelegate+BarMenus.swift`）：
+  - 移除启动台图标负边距溢出，带标题任务胶囊图标按 `iconSize * 0.12` 做光学内缩（不改动 `BarMetrics` 兼容布局单测）；建立非活跃轻底 / 悬停高亮 / 前台磨砂亮卡 + 底部居中 `16×2.5pt` 指示条三层状态层级，提醒态改为温和琥珀色呼吸底色与底部脉冲条。
+  - 顶部横线改为随明暗外观切换的微弱内高光，废纸篓角标高度收紧至 `0.36×` 配 `0.5pt` 柔边；隐藏应用入口升级为 86% 光学比例的 2×2 磨砂小文件夹预览图标，底栏与右键菜单软退场旧中频应用（保留底层持久化接口兼容既有单测）。
+  - 新增 `Settings.overflowBeforeTrash`（默认 `true`），允许隐藏应用与废纸篓在最右侧区间内拖拽互换顺序，插入光标与落点严格锁定在该尾组区间内。
+- **隐藏应用独立磨砂宫格抽屉 `NSPanel`**（新增 `UI/HiddenAppsPanelController.swift`，更新 `UI/BarContentView.swift`、`UI/BarContentView+DragAndDrop.swift`、`App/AppDelegate.swift`、`App/AppDelegate+BarInteraction.swift`）：
+  - 替换掉新版 macOS 下会吞图标且在纯白窗口上透底泛灰的原生 `NSMenu`，改用无边框非激活浮层 `NSPanel` 叠加防透底半透明压层与 `0.75pt` 细描边；距 Dock 顶边留出 `8pt` 呼吸间距，外圆角 `16pt` / 内边距 `8pt` / 单格圆角 `10pt`，自动对齐 2×2 图标并做屏幕防裁切。
+  - 支持 1–3 列自适应宫格（`76×74pt` 单格、`36pt` 图标，超 3 行可滚动）、顶部 `已隐藏的应用 · N` 与「全部显示」图标按钮、悬停右上角快捷退出、右键「显示 / 退出 / ⌥ 强制退出」，并在 `AppDelegate.refresh()` 中实时同步隐藏应用列表；六语言 `Localizable.strings` 同步补全 `"Show All"` 词条。
+- **验证状态**：新增及修改 Swift 文件（含 `BarKeyboardFocusTests.swift`）均通过 `swiftc -parse`，六语言 `Localizable.strings` 通过 `plutil -lint`。待本机运行 `make test SWIFT_TEST_FLAGS=--no-parallel` 与固定签名 Release 覆盖安装验收；未提交、未推送。
+
+## 隐藏应用抽屉与底栏迭代复审收口
+
+- 系统尾组换位经统一设置入口保存，独立于应用排序方式。抽屉按应用身份与可见内容复用图标视图，保留滚动位置；菜单期间延迟重排，恢复、退出及强制退出前核对当前隐藏进程身份。
+- 抽屉复用启动器安全区域几何，按可用宽度调整列数与滚动高度，在 Space、显示器及设置改变时关闭。
+- 底栏布局存储升级为版本 2，一次性移除旧中频自动固定项，保留文件夹与内部链接，后续手动固定按普通文件夹处理。清理旧专用分组、图标及菜单操作和过时测试，六语言资源与网站同步。
+- 新增四项回归测试覆盖换位排序、三边安全区、迁移及重新固定、图标复用。全量 make test SWIFT_TEST_FLAGS=--no-parallel 852/852 通过，六语言及 plist lint、diff 检查通过，无编译警告。已完成固定本地身份 Release 零警告构建、`codesign --verify --deep --strict`、SHA-256 一致性校验并覆盖安装重启 `~/Applications/DockHarbor.app`（designated requirement 一致，LaunchServices `--diagnose` 确认辅助功能 `granted`、自动化与屏幕录制 `已授权`）。真实桌面交互待实机复验，本次提交推送至 `origin/main`。

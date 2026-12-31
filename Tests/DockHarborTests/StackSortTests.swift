@@ -120,7 +120,6 @@ private func makeModel() throws -> (DockModel, Persistence, URL) {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
     let persistence = Persistence(directory: directory)
-    persistence.markMediumAppsFolderAddedToBar()
     persistence.saveLayout([try #require(PersistedItem.make(for: folder))])
 
     var settings = Settings()

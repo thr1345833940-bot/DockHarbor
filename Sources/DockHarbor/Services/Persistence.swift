@@ -12,7 +12,6 @@ final class Persistence {
     private var layoutURL: URL { directory.appendingPathComponent("layout.json") }
     var dockBackupURL: URL { directory.appendingPathComponent("dock-backup.json") }
     private var recentsURL: URL { directory.appendingPathComponent("recents.json") }
-    private var mediumAppsSetupURL: URL { directory.appendingPathComponent("medium-apps-added") }
     var badgesURL: URL { directory.appendingPathComponent("badges.json") }
     var progressURL: URL { directory.appendingPathComponent("progress.json") }
     var iconsURL: URL { directory.appendingPathComponent("Icons", isDirectory: true) }
@@ -39,60 +38,27 @@ final class Persistence {
         (load(Layout.self, from: layoutURL) ?? Layout()).items
     }
 
+    /// Version 2 retires the automatic Medium Apps pin once. Existing files stay intact,
+    /// and an explicitly re-pinned folder is an ordinary folder on subsequent launches.
+    func loadInitialLayout() -> [PersistedItem] {
+        guard let layout = load(Layout.self, from: layoutURL) else {
+            let items = defaultLayout()
+            saveLayout(items)
+            return items
+        }
+        guard layout.version < 2 else { return layout.items }
+        let path = mediumAppsURL.standardizedFileURL.path
+        let items = layout.items.filter {
+            guard $0.kind == .folder else { return true }
+            let storedPath = $0.path.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            return storedPath != path && $0.resolveURL()?.standardizedFileURL.path != path
+        }
+        saveLayout(items)
+        return items
+    }
+
     func saveLayout(_ items: [PersistedItem]) {
-        write(Layout(version: 1, items: items), to: layoutURL)
-    }
-
-    func ensureMediumAppsFolder() -> URL {
-        try? FileManager.default.createDirectory(at: mediumAppsURL, withIntermediateDirectories: true)
-        return mediumAppsURL
-    }
-
-    func shouldAddMediumAppsFolderToBar() -> Bool {
-        !FileManager.default.fileExists(atPath: mediumAppsSetupURL.path)
-    }
-
-    func markMediumAppsFolderAddedToBar() {
-        _ = FileManager.default.createFile(atPath: mediumAppsSetupURL.path, contents: Data())
-    }
-
-    /// Resolve relative links against their containing folder before comparing applications.
-    private func mediumAppDestination(_ link: URL) -> URL? {
-        guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
-        else { return nil }
-        return URL(fileURLWithPath: destination, relativeTo: link.deletingLastPathComponent())
-            .standardizedFileURL.resolvingSymlinksInPath()
-    }
-
-    private func mediumAppLinks() -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: mediumAppsURL,
-            includingPropertiesForKeys: nil)) ?? []
-    }
-
-    func containsInMediumApps(_ application: URL) -> Bool {
-        let target = application.standardizedFileURL.resolvingSymlinksInPath()
-        return mediumAppLinks().contains { mediumAppDestination($0)?.path == target.path }
-    }
-
-    func addToMediumApps(_ application: URL) throws {
-        let folder = ensureMediumAppsFolder()
-        if containsInMediumApps(application) { return }
-        let bundleID = Bundle(url: application)?.bundleIdentifier ?? UUID().uuidString
-        let name = application.deletingPathExtension().lastPathComponent
-        let link = folder.appendingPathComponent("\(name) · \(bundleID).app")
-        // Only remove a broken symbolic link. A real file or a live link belongs to the user.
-        if let destination = mediumAppDestination(link),
-           !FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: link)
-        }
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: application)
-    }
-
-    func removeFromMediumApps(_ application: URL) {
-        let target = application.standardizedFileURL.resolvingSymlinksInPath()
-        for link in mediumAppLinks() where mediumAppDestination(link)?.path == target.path {
-            try? FileManager.default.removeItem(at: link)
-        }
+        write(Layout(version: 2, items: items), to: layoutURL)
     }
 
     /// A first-run layout so the bar is not an empty sliver. Anything not installed is skipped.

@@ -93,3 +93,82 @@ import HarborToolboxKit
     #expect(controller.panel.level == .popUpMenu)
     await withCheckedContinuation { continuation in toolbox.shutdown { continuation.resume() } }
 }
+
+@MainActor
+@Test func toolboxFilterStacksAtNarrowWidthsAndRetainsSelectionAcrossTabs() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let toolbox = HarborToolboxController(root: directory)
+    let controller = LauncherPanelController(catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: LauncherLayoutStore(directory: directory), toolbox: toolbox)
+    // Model longer translated tab names at the supported minimum panel width.
+    controller.tabs.setLabel("Desktop view", forSegment: 0)
+    controller.tabs.setLabel("All applications", forSegment: 1)
+    controller.tabs.setLabel("Toolbox", forSegment: 2)
+    controller.rememberedSize = NSSize(width: 340, height: 300)
+    controller.persistedSize = controller.rememberedSize
+    controller.tabs.selectedSegment = 2
+    controller.tabChanged()
+    controller.panel.contentView?.layoutSubtreeIfNeeded()
+    let bounds = try #require(controller.panel.contentView?.bounds)
+    #expect(!controller.toolboxFilterBar.isHidden)
+    #expect(controller.tabs.frame.minY >= controller.toolboxFilterBar.frame.maxY)
+    #expect(controller.toolboxFilterBar.frame.maxX <= bounds.maxX)
+    controller.toolboxFilterButtons[1].button.performClick(nil)
+    #expect(toolbox.runningOnly)
+    #expect(controller.toolboxFilterButtons[1].button.isSelectedPill)
+
+    for segment in [0, 1] {
+        controller.tabs.selectedSegment = segment
+        controller.tabChanged()
+        controller.panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.toolboxFilterBar.isHidden)
+    }
+    controller.rememberedSize = NSSize(width: 740, height: 624)
+    controller.tabs.selectedSegment = 2
+    controller.tabChanged()
+    controller.panel.contentView?.layoutSubtreeIfNeeded()
+    #expect(controller.toolboxFilterBar.frame.minX >= controller.tabs.frame.maxX)
+    #expect(abs(controller.toolboxFilterBar.frame.midY - controller.tabs.frame.midY) < 1)
+    #expect(controller.toolboxFilterButtons[1].button.isSelectedPill)
+    await withCheckedContinuation { continuation in toolbox.shutdown { continuation.resume() } }
+}
+
+@MainActor
+@Test func launcherContentViewportStaysVisibleWithToolboxAndTallPanel() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let toolbox = HarborToolboxController(root: directory)
+    let store = LauncherLayoutStore(directory: directory)
+    let entries = (1...71).map { CatalogEntry(url: URL(fileURLWithPath: "/Applications/Fixture\($0).app"), name: "Fixture \($0)") }
+    let items = entries.map { LauncherItem.app(LauncherApplication($0)) }
+    try store.save(LauncherLayout(items: items))
+    let controller = LauncherPanelController(catalog: AppCatalogService(scan: { _ in entries }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: store, toolbox: toolbox)
+    controller.anchorScreen = NSScreen.screens.max(by: { $0.visibleFrame.height < $1.visibleFrame.height })
+    controller.rememberedSize = NSSize(width: 740, height: 1052)
+    controller.persistedSize = controller.rememberedSize
+    for segment in [0, 1, 2, 0] {
+        controller.tabs.selectedSegment = segment
+        controller.tabChanged()
+        controller.panel.contentView?.layoutSubtreeIfNeeded()
+        let dividers = controller.panel.contentView?.subviews.compactMap { $0 as? LauncherHairlineView } ?? []
+        #expect(dividers.count == 2)
+        #expect(dividers.allSatisfy { abs($0.frame.height - 1) < 0.01 })
+        if segment != 2 {
+            let viewportHeight = controller.scrollView.frame.height
+            #expect(viewportHeight > controller.panel.frame.height - 220,
+                    "Visible scroll viewport must occupy the content area, got \(viewportHeight)")
+            #expect(controller.scrollView.contentSize.height > 0)
+        }
+        if segment == 0 {
+            #expect(controller.grid.rootTileViews.count == items.count)
+            #expect(controller.grid.rootTileViews.values.contains {
+                controller.grid.visibleRect.intersects($0.frame)
+            })
+        }
+    }
+    await withCheckedContinuation { continuation in toolbox.shutdown { continuation.resume() } }
+}

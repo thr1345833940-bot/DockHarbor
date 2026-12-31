@@ -34,7 +34,6 @@
 "Add Separator" = "구분선 추가";
 "Add apps from All Apps or use the desktop menu." = "모든 앱 또는 데스크탑 메뉴에서 앱을 추가하세요.";
 "Add to Desktop" = "데스크탑에 추가";
-"Add to Medium Apps" = "가끔 쓰는 앱에 추가";
 "All" = "전체";
 "All Apps" = "모든 앱";
 "All Displays" = "모든 디스플레이";
@@ -228,7 +227,6 @@
 "Material" = "재질";
 "Maximised windows stop short of the bar." = "최대화된 윈도우는 막대 앞까지만 확장됩니다.";
 "Medical" = "의료";
-"Medium Apps" = "가끔 쓰는 앱";
 "Menu" = "메뉴";
 "Menu-bar apps have no Dock cell of their own, so a window one of them opens — its settings, usually — can only be got back to by finding it on screen. This gives such an app a cell for as long as the window is open, and takes it away again when the window closes. DockHarbor's own settings window is included. Only ordinary windows count: menu-bar icons, popovers and panels that float above your work do not, so an app that is merely running stays hidden." = "메뉴 막대 앱은 일반적으로 Dock 항목이 없습니다. 이 설정은 앱의 일반 윈도우가 열려 있을 때만 막대에 표시하고 닫으면 제거합니다. DockHarbor 설정 윈도우도 포함됩니다. 메뉴 막대 아이콘, 팝오버, 떠 있는 패널은 제외됩니다.";
 "Metrics" = "사용량";
@@ -319,7 +317,6 @@
 "Remove Separator" = "구분선 제거";
 "Remove from Bar" = "막대에서 제거";
 "Remove from Desktop" = "데스크탑에서 제거";
-"Remove from Medium Apps" = "가끔 쓰는 앱에서 제거";
 "Rename" = "이름 변경";
 "Rename Folder" = "폴더 이름 변경";
 "Rename “%@”" = "“%@” 이름 변경";
@@ -682,3 +679,29 @@
 "Unpin panel" = "패널 고정 해제";
 "Power Options" = "전원 옵션";
 "Open Tool Configuration Folder" = "도구 설정 폴더 열기";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ 고정";
+"Add CLI Tool" = "CLI 도구 추가";
+"Add tool" = "도구 추가";
+"CLI workbench" = "CLI 워크벤치";
+"Config folder" = "설정 폴더";
+"Done" = "완료";
+"Done Editing Layout" = "레이아웃 편집 완료";
+"Done editing layout" = "레이아웃 편집 완료";
+"Drag to reorder · Click corner to resize" = "드래그하여 정렬 · 오른쪽 아래를 클릭해 크기 변경";
+"Edit Tile Layout" = "타일 레이아웃 편집";
+"Edit layout" = "레이아웃 편집";
+"Key Lock" = "키보드 잠금";
+"Manage Built-in Tools…" = "기본 제공 도구 관리…";
+"Manage built-in tools" = "기본 제공 도구 관리";
+"Native tools" = "기본 도구";
+"No matching native tools" = "일치하는 기본 도구가 없습니다";
+"No running native tools" = "실행 중인 기본 도구가 없습니다";
+"Pinned" = "고정됨";
+"Reset toolbox layout" = "도구 상자 레이아웃 재설정";
+"Scroll" = "스크롤";
+"Switch tile size" = "타일 크기 전환";
+"Tile size" = "타일 크기";
+"Unpinned" = "고정 안 됨";
+"Show All" = "모두 보기";

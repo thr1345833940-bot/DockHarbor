@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let modifiers = ModifierWatcher()
     let activity = ActivityService()
     let stacks = StackMenuController()
+    let hiddenApps = HiddenAppsPanelController()
     let catalog = AppCatalogService()
     var recents: RecentAppsService!
     var launcher: LauncherPanelController!
@@ -355,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey.unregisterAll()
         modifiers.setChords([:])
         activity.setEnabled(false)
+        hiddenApps.close()
         coordinator.closeAll()
     }
 
@@ -374,10 +376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.items = model.items
         coordinator.fullScreenDisplays = fullScreen.fullScreenDisplays
         coordinator.sync()
+        hiddenApps.update(items: model.overflowItems, appearance: settings.appearance.nsAppearance)
         windowClearance.obstacles = coordinator.barObstacles
     }
 
     func apply(_ newSettings: Settings) {
+        hiddenApps.close()
         settings = newSettings
         // Before saving: a bar that is none of the shipped designs *is* the Custom one, and this is
         // the single funnel every change comes through, so it is the one place that has to notice.
@@ -591,6 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.hiddenApps.close()
                 self?.windowClearance.scheduleFullSweep()
                 self?.reassertBarsAfterDockChange()
             }
@@ -599,6 +604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.hiddenApps.close()
                 self?.applyDockRequest()
                 self?.reassertBarsAfterDockChange()
             }

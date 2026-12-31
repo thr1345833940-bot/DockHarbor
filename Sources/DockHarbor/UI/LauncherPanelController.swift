@@ -44,8 +44,11 @@ final class LauncherPanelController: NSObject, ObservableObject {
     let grid = LauncherGridView()
     let tabs = LauncherSegmentedControl(labels: [String(localized: "Launcher Desktop"), String(localized: "All Apps")])
     let filterBar = NSStackView()
+    let toolboxFilterBar = NSStackView()
     let allAppsCountLabel = NSTextField(labelWithString: "")
     var filterButtons: [(filter: DesktopFilter, button: LauncherFilterPill)] = []
+    var toolboxFilterButtons: [(runningOnly: Bool, button: LauncherFilterPill)] = []
+    private var toolboxCancellables = Set<AnyCancellable>()
     let layoutStore: LauncherLayoutStore
     enum Page: Int { case desktop, allApps, toolbox }
     var page: Page = .desktop
@@ -84,9 +87,11 @@ final class LauncherPanelController: NSObject, ObservableObject {
     private var footerHeightConstraint: NSLayoutConstraint?
     private var headerInlineConstraints: [NSLayoutConstraint] = []
     private var headerStackedConstraints: [NSLayoutConstraint] = []
+    private var headerToolboxInlineConstraints: [NSLayoutConstraint] = []
+    private var headerToolboxStackedConstraints: [NSLayoutConstraint] = []
     private var headerCountConstraints: [NSLayoutConstraint] = []
     private var headerHiddenConstraints: [NSLayoutConstraint] = []
-    private enum HeaderFilterLayout { case inline, stacked, hidden }
+    private enum HeaderFilterLayout { case inline, stacked, toolboxInline, toolboxStacked, hidden }
     private var headerFilterLayout = HeaderFilterLayout.inline
     private var headerShowsCount = false
     let emptyLabel = NSTextField(labelWithString: "")
@@ -141,8 +146,14 @@ final class LauncherPanelController: NSObject, ObservableObject {
                 self.panel.level = pinned ? .floating : .popUpMenu
                 self.syncPinButton()
             }
+            toolbox.$runningOnly
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in self?.syncToolboxFilterButtons() }
+                .store(in: &toolboxCancellables)
             panel.onCancel = { [weak self] in
-                guard let self, self.showingToolbox, self.toolbox?.isPresentingModal != true else { return false }
+                guard let self, self.showingToolbox else { return false }
+                if self.toolbox?.dismissTransientState() == true { return true }
+                guard self.toolbox?.isPresentingModal != true else { return false }
                 let searchFocused = self.panel.firstResponder === self.searchField
                     || (self.searchField.currentEditor() != nil && self.panel.firstResponder === self.searchField.currentEditor())
                 return self.handleToolboxEscape(searchFocused: searchFocused)
@@ -229,7 +240,9 @@ final class LauncherPanelController: NSObject, ObservableObject {
 
     @discardableResult
     func handleToolboxEscape(searchFocused: Bool) -> Bool {
-        guard showingToolbox, toolbox?.isPresentingModal != true else { return false }
+        guard showingToolbox else { return false }
+        if toolbox?.dismissTransientState() == true { return true }
+        guard toolbox?.isPresentingModal != true else { return false }
         if !searchFocused {
             panel.makeFirstResponder(searchField)
         } else if !searchField.stringValue.isEmpty {
@@ -403,6 +416,8 @@ final class LauncherPanelController: NSObject, ObservableObject {
             toolbox?.query = searchField.stringValue
             searchField.placeholderString = String(localized: "Search Toolbox")
             filterBar.isHidden = true
+            toolboxFilterBar.isHidden = false
+            syncToolboxFilterButtons()
             allAppsCountLabel.isHidden = true
             powerBar.isHidden = true
             footerContainer.isHidden = true
@@ -415,6 +430,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
             return
         }
 
+        toolboxFilterBar.isHidden = true
         footerContainer.isHidden = false
         bottomSeparator.isHidden = false
         footerHeightConstraint?.constant = Self.footerHeight
@@ -687,16 +703,23 @@ final class LauncherPanelController: NSObject, ObservableObject {
     }
 
     private func updateHeaderLayout(width: CGFloat) {
-        let filterWidth = filterButtons.reduce(CGFloat.zero) { $0 + $1.button.intrinsicContentSize.width }
-            + filterBar.spacing * CGFloat(max(0, filterButtons.count - 1))
         let next: HeaderFilterLayout
-        if !showingDesktop { next = .hidden }
-        else if width < Self.horizontalInset * 2 + tabs.preferredWidth + 12 + filterWidth { next = .stacked }
-        else { next = .inline }
+        let available = width - Self.horizontalInset * 2 - tabs.preferredWidth - 12
+        if showingToolbox {
+            let filterWidth = toolboxFilterButtons.reduce(CGFloat.zero) { $0 + $1.button.intrinsicContentSize.width }
+                + toolboxFilterBar.spacing * CGFloat(max(0, toolboxFilterButtons.count - 1))
+            next = available < filterWidth ? .toolboxStacked : .toolboxInline
+        } else if showingDesktop {
+            let filterWidth = filterButtons.reduce(CGFloat.zero) { $0 + $1.button.intrinsicContentSize.width }
+                + filterBar.spacing * CGFloat(max(0, filterButtons.count - 1))
+            next = available < filterWidth ? .stacked : .inline
+        } else { next = .hidden }
         func constraints(for layout: HeaderFilterLayout) -> [NSLayoutConstraint] {
             switch layout {
             case .inline: headerInlineConstraints
             case .stacked: headerStackedConstraints
+            case .toolboxInline: headerToolboxInlineConstraints
+            case .toolboxStacked: headerToolboxStackedConstraints
             case .hidden: headerHiddenConstraints
             }
         }
@@ -755,6 +778,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
         viewOptions.toolTip = String(localized: "Options")
 
         buildFilterBar()
+        buildToolboxFilterBar()
         allAppsCountLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         allAppsCountLabel.textColor = NSColor.labelColor.withAlphaComponent(0.42)
         allAppsCountLabel.alignment = .right
@@ -845,7 +869,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
 
         for view in [
             searchField, pinButton, viewOptions,
-            tabs, filterBar, allAppsCountLabel, topSeparator,
+            tabs, filterBar, toolboxFilterBar, allAppsCountLabel, topSeparator,
             scrollView, emptyLabel, scrollFade, undoToast,
             bottomSeparator, footerContainer,
         ] as [NSView] {
@@ -857,20 +881,26 @@ final class LauncherPanelController: NSObject, ObservableObject {
         let footerHeight = footerContainer.heightAnchor.constraint(equalToConstant: Self.footerHeight)
         footerHeightConstraint = footerHeight
 
-        headerInlineConstraints = [
-            filterBar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
-            filterBar.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 12),
-            filterBar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
-            topSeparator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10),
-        ]
-        headerStackedConstraints = [
-            filterBar.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 6),
-            filterBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
-            topSeparator.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 8),
-        ]
-        headerHiddenConstraints = [
-            filterBar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
-            filterBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+        func hiddenFilter(_ bar: NSStackView) -> [NSLayoutConstraint] {
+            [bar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+             bar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset)]
+        }
+        func inlineFilter(_ bar: NSStackView) -> [NSLayoutConstraint] {
+            [bar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+             bar.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 12),
+             bar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+             topSeparator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10)]
+        }
+        func stackedFilter(_ bar: NSStackView) -> [NSLayoutConstraint] {
+            [bar.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 6),
+             bar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+             topSeparator.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8)]
+        }
+        headerInlineConstraints = inlineFilter(filterBar) + hiddenFilter(toolboxFilterBar)
+        headerStackedConstraints = stackedFilter(filterBar) + hiddenFilter(toolboxFilterBar)
+        headerToolboxInlineConstraints = inlineFilter(toolboxFilterBar) + hiddenFilter(filterBar)
+        headerToolboxStackedConstraints = stackedFilter(toolboxFilterBar) + hiddenFilter(filterBar)
+        headerHiddenConstraints = hiddenFilter(filterBar) + hiddenFilter(toolboxFilterBar) + [
             topSeparator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10),
         ]
         headerCountConstraints = [
@@ -901,11 +931,14 @@ final class LauncherPanelController: NSObject, ObservableObject {
             tabs.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -inset),
 
             filterBar.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -inset),
+            toolboxFilterBar.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -inset),
             allAppsCountLabel.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
             allAppsCountLabel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
 
             topSeparator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            // The divider must never absorb the viewport height when another page changes its size.
+            topSeparator.heightAnchor.constraint(equalToConstant: 1),
 
             // Middle scrollable content
             scrollView.topAnchor.constraint(equalTo: topSeparator.bottomAnchor),
@@ -928,6 +961,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
             // Bottom single-row footer
             bottomSeparator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
             bottomSeparator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            bottomSeparator.heightAnchor.constraint(equalToConstant: 1),
             bottomSeparator.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
 
             footerContainer.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
@@ -1009,6 +1043,40 @@ final class LauncherPanelController: NSObject, ObservableObject {
         scrollToTop()
     }
 
+    private func buildToolboxFilterBar() {
+        toolboxFilterBar.orientation = .horizontal
+        toolboxFilterBar.alignment = .centerY
+        toolboxFilterBar.spacing = 12
+        toolboxFilterBar.isHidden = true
+
+        let specs: [(Bool, String, Bool)] = [
+            (false, String(localized: "All"), false),
+            (true, String(localized: "Running"), true),
+        ]
+        toolboxFilterButtons = specs.enumerated().map { index, spec in
+            let pill = LauncherFilterPill(title: spec.1, showsStatusDot: spec.2)
+            pill.tag = index
+            pill.target = self
+            pill.action = #selector(toolboxFilterButtonClicked(_:))
+            toolboxFilterBar.addArrangedSubview(pill)
+            return (spec.0, pill)
+        }
+        syncToolboxFilterButtons()
+    }
+
+    private func syncToolboxFilterButtons() {
+        let runningOnly = toolbox?.runningOnly ?? false
+        for entry in toolboxFilterButtons {
+            entry.button.isSelectedPill = (entry.runningOnly == runningOnly)
+        }
+    }
+
+    @objc private func toolboxFilterButtonClicked(_ sender: NSButton) {
+        guard toolboxFilterButtons.indices.contains(sender.tag), let toolbox else { return }
+        toolbox.runningOnly = toolboxFilterButtons[sender.tag].runningOnly
+        syncToolboxFilterButtons()
+    }
+
     /// Compact macOS HIG footer power cluster: direct Sleep button + subtle vertical divider +
     /// upward power menu (`Sleep`, `Log Out…`, `Restart…`, `Shut Down…`).
     private func buildPowerBar() {
@@ -1033,20 +1101,14 @@ final class LauncherPanelController: NSObject, ObservableObject {
         sleepButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
         sleepButton.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
+        let divider = LauncherHairlineView()
         divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider.heightAnchor.constraint(equalToConstant: 14).isActive = true
 
-        powerMenuButton.image = NSImage(
-            systemSymbolName: "power",
-            accessibilityDescription: String(localized: "Power Options"))?
-            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
-        powerMenuButton.title = " ▴"
-        powerMenuButton.font = .systemFont(ofSize: 9, weight: .medium)
-        powerMenuButton.imagePosition = .imageLeading
+        powerMenuButton.image = Self.makePowerMenuImage()
+        powerMenuButton.title = ""
+        powerMenuButton.imagePosition = .imageOnly
         powerMenuButton.isBordered = false
         powerMenuButton.contentTintColor = NSColor.labelColor.withAlphaComponent(0.62)
         powerMenuButton.toolTip = String(localized: "Power Options")
@@ -1055,11 +1117,39 @@ final class LauncherPanelController: NSObject, ObservableObject {
         powerMenuButton.target = self
         powerMenuButton.action = #selector(showPowerMenu)
         powerMenuButton.translatesAutoresizingMaskIntoConstraints = false
+        powerMenuButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
         powerMenuButton.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
         powerBar.addArrangedSubview(sleepButton)
         powerBar.addArrangedSubview(divider)
         powerBar.addArrangedSubview(powerMenuButton)
+    }
+
+    private static func makePowerMenuImage() -> NSImage {
+        let power = NSImage(systemSymbolName: "power", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
+        let chevron = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 8.5, weight: .semibold))
+        let powerSize = power?.size ?? NSSize(width: 13, height: 13)
+        let chevronSize = chevron?.size ?? NSSize(width: 9, height: 6)
+        let gap: CGFloat = 3
+        let totalWidth = ceil(powerSize.width + gap + chevronSize.width)
+        let totalHeight = ceil(max(powerSize.height, chevronSize.height))
+        let composite = NSImage(size: NSSize(width: totalWidth, height: totalHeight), flipped: false) { _ in
+            power?.draw(in: NSRect(
+                x: 0,
+                y: round((totalHeight - powerSize.height) / 2),
+                width: powerSize.width,
+                height: powerSize.height))
+            chevron?.draw(in: NSRect(
+                x: powerSize.width + gap,
+                y: round((totalHeight - chevronSize.height) / 2),
+                width: chevronSize.width,
+                height: chevronSize.height))
+            return true
+        }
+        composite.isTemplate = true
+        return composite
     }
 
     @objc private func sleepButtonClicked() {

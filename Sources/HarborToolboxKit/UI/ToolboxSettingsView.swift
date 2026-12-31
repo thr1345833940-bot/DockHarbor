@@ -35,6 +35,7 @@ struct ToolboxSettingsView: View {
                 }
                 Text("Hidden tools can still be found by search or used with assigned shortcuts.")
                     .font(.caption).foregroundStyle(.secondary)
+                Button("Reset toolbox layout") { controller.resetWallLayout() }
             }
             ForEach(ToolboxCategory.allCases) { category in
                 let tools = controller.builtins.filter { $0.category == category }

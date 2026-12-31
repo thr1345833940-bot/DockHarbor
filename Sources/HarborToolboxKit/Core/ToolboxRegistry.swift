@@ -7,12 +7,13 @@ public struct ToolboxSettings: Codable, Equatable, Sendable {
     public var nativeOrder: [String] = []
     /// Nil uses the registry's factory defaults. An empty array means intentionally no tools pinned.
     public var nativePinnedIDs: [String]?
+    public var nativeTileSizes: [String: ToolboxTileSize] = [:]
     public var nativeOptions: [String: [String: String]] = [:]
     public var nativeShortcuts: [String: ToolboxShortcut] = [:]
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case path, order, nativeOrder, nativePinnedIDs, nativeOptions, nativeShortcuts
+        case path, order, nativeOrder, nativePinnedIDs, nativeTileSizes, nativeOptions, nativeShortcuts
         // Read-only migration keys from Phase 1.
         case reverseScroll, reverseHorizontal, lockMinutes, showKeyboard, showScroll
     }
@@ -24,6 +25,7 @@ public struct ToolboxSettings: Codable, Equatable, Sendable {
         order = try c.decodeIfPresent([String].self, forKey: .order) ?? order
         nativeOrder = try c.decodeIfPresent([String].self, forKey: .nativeOrder) ?? nativeOrder
         nativePinnedIDs = try c.decodeIfPresent([String].self, forKey: .nativePinnedIDs)
+        nativeTileSizes = try c.decodeIfPresent([String: ToolboxTileSize].self, forKey: .nativeTileSizes) ?? [:]
         nativeOptions = try c.decodeIfPresent([String: [String: String]].self, forKey: .nativeOptions) ?? [:]
         nativeShortcuts = try c.decodeIfPresent([String: ToolboxShortcut].self, forKey: .nativeShortcuts) ?? [:]
         if nativePinnedIDs == nil, c.contains(.showKeyboard) || c.contains(.showScroll) {
@@ -51,6 +53,7 @@ public struct ToolboxSettings: Codable, Equatable, Sendable {
         try c.encode(order, forKey: .order)
         try c.encode(nativeOrder, forKey: .nativeOrder)
         try c.encodeIfPresent(nativePinnedIDs, forKey: .nativePinnedIDs)
+        try c.encode(nativeTileSizes, forKey: .nativeTileSizes)
         try c.encode(nativeOptions, forKey: .nativeOptions)
         try c.encode(nativeShortcuts, forKey: .nativeShortcuts)
     }

@@ -20,7 +20,8 @@ extension BarContentView {
                 return .move
             }
             setDropTarget(nil)
-            setCaret(insertionIndex(at: point))
+            let rawIndex = insertionIndex(at: point)
+            setCaret(clampedInsertionIndex(rawIndex, forDragged: draggedItem(sender)))
             return .move
         }
 
@@ -75,7 +76,8 @@ extension BarContentView {
             if let target = itemView(at: point), target.item.isTrash, let volume = item.volume {
                 delegate?.barContent(self, eject: [volume])
             } else {
-                delegate?.barContent(self, didMove: item, toVisualIndex: insertionIndex(at: point))
+                let targetIndex = clampedInsertionIndex(insertionIndex(at: point), forDragged: item)
+                delegate?.barContent(self, didMove: item, toVisualIndex: targetIndex)
             }
             return true
         }
@@ -217,10 +219,24 @@ extension BarContentView {
         if let view, dropTargetEjects { view.icon = shownIcon(on: view) }
     }
 
+    private func draggedItem(_ sender: NSDraggingInfo) -> DockItem? {
+        guard let id = sender.draggingPasteboard.string(forType: .dockharborItem) else { return nil }
+        return items.first { $0.id == id }
+    }
+
+    /// Confines Trash / Hidden Apps reordering strictly to the far-right trailing pair.
+    private func clampedInsertionIndex(_ index: Int, forDragged item: DockItem?) -> Int {
+        guard let item, item.isTrash || item.isOverflow,
+              let trashIdx = items.firstIndex(where: \.isTrash),
+              let overflowIdx = items.firstIndex(where: \.isOverflow) else {
+            return index
+        }
+        return min(max(index, min(trashIdx, overflowIdx)), max(trashIdx, overflowIdx) + 1)
+    }
+
     /// The disk whose own cell is being dragged, if that is what this drag is.
     private func draggedVolume(_ sender: NSDraggingInfo) -> MountedVolume? {
-        guard let id = sender.draggingPasteboard.string(forType: .dockharborItem) else { return nil }
-        return items.first { $0.id == id }?.volume
+        draggedItem(sender)?.volume
     }
 }
 
@@ -264,6 +280,12 @@ extension BarContentView: ItemViewDelegate {
                 if opened == true { beginInteraction() }
                 return
             }
+            if view.item.isOverflow {
+                let opened = delegate?.barContent(
+                    self, showHiddenAppsAt: view.screenFrame, onDismiss: { [weak self] in self?.endInteraction() })
+                if opened == true { beginInteraction() }
+                return
+            }
             // A pinned folder is a stack: it opens a list on a plain click rather than launching.
             if view.item.opensMenuOnClick,
                let menu = delegate?.barContent(self, stackMenuFor: view.item) {
@@ -285,9 +307,14 @@ extension BarContentView: ItemViewDelegate {
     }
 
     func itemViewShouldBeginDrag(_ view: ItemView) -> Bool {
+        if view.item.isAppsMenu || view.item.isClock { return false }
+        // Trash and Hidden Apps can be dragged strictly to swap their order on the far right.
+        if view.item.isTrash || view.item.isOverflow {
+            return items.contains(where: \.isTrash) && items.contains(where: \.isOverflow)
+        }
         // Window buttons reorder within their own app (and move the app when dragged clear of it),
         // so they are draggable too — they just have nothing to pin.
-        !view.item.isTrash && !view.item.isAppsMenu
+        return true
     }
 
     func itemViewDraggedOutOfBar(_ view: ItemView, at screenPoint: NSPoint) {

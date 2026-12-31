@@ -29,8 +29,6 @@
 "Hidden Apps" = "Hidden Apps";
 
 /* Add or remove an app from the user-curated occasional-use stack. */
-"Add to Medium Apps" = "Add to Medium Apps";
-"Remove from Medium Apps" = "Remove from Medium Apps";
 
 /* Alert body after a disk refused to eject: the system's reason, then what Force Eject costs
    AppDelegate.swift:1312 */
@@ -1700,7 +1698,6 @@
 
 
 
-"Medium Apps" = "Medium Apps";
 "Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back." = "Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back.";
 "Approve DockHarbor under System Settings ▸ General ▸ Login Items." = "Approve DockHarbor under System Settings ▸ General ▸ Login Items.";
 "Virtual" = "Virtual";
@@ -1916,3 +1913,29 @@
 "Unpin panel" = "Unpin panel";
 "Power Options" = "Power Options";
 "Open Tool Configuration Folder" = "Open Tool Configuration Folder";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ Pin";
+"Add CLI Tool" = "Add CLI Tool";
+"Add tool" = "Add tool";
+"CLI workbench" = "CLI workbench";
+"Config folder" = "Config folder";
+"Done" = "Done";
+"Done Editing Layout" = "Done Editing Layout";
+"Done editing layout" = "Done editing layout";
+"Drag to reorder · Click corner to resize" = "Drag to reorder · Click corner to resize";
+"Edit Tile Layout" = "Edit Tile Layout";
+"Edit layout" = "Edit layout";
+"Key Lock" = "Key Lock";
+"Manage Built-in Tools…" = "Manage Built-in Tools…";
+"Manage built-in tools" = "Manage built-in tools";
+"Native tools" = "Native tools";
+"No matching native tools" = "No matching native tools";
+"No running native tools" = "No running native tools";
+"Pinned" = "Pinned";
+"Reset toolbox layout" = "Reset toolbox layout";
+"Scroll" = "Scroll";
+"Switch tile size" = "Switch tile size";
+"Tile size" = "Tile size";
+"Unpinned" = "Unpinned";
+"Show All" = "Show All";

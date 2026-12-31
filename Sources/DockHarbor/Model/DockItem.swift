@@ -30,7 +30,6 @@ struct DockItem: Identifiable, Equatable {
     /// Token of the divider the bar inserts between the pin group and the task run. Reserved, so a
     /// user-added separator can never collide with it.
     static let pinDividerToken = "__pins"
-    static let mediumAppsDividerToken = "__medium_apps"
 
     var kind: Kind
     var isPinned: Bool = false
@@ -94,8 +93,8 @@ struct DockItem: Identifiable, Equatable {
     var displays: Set<CGDirectDisplayID> = []
     /// Running, but drawn without the running indicator — see `Settings.windowlessApps`.
     var isUnmarked: Bool = false
-    /// Whether this folder cell is DockHarbor's own Medium Apps stack.
-    var isMediumAppsFolder: Bool = false
+    /// Up to 4 hidden running application URLs rendered inside the 2×2 frosted overflow drawer.
+    var overflowPreviewURLs: [URL] = []
     /// Actual windows represented by a collapsed task on this display.
     var groupedWindows: [WindowRef] = []
 
@@ -146,7 +145,7 @@ struct DockItem: Identifiable, Equatable {
         switch kind {
         case .app(let ref): customName ?? ref.name
         case .window(_, let window): window.displayTitle
-        case .folder(let url): customName ?? (isMediumAppsFolder ? String(localized: "Medium Apps") : url.lastPathComponent)
+        case .folder(let url): customName ?? url.lastPathComponent
         case .file(let url): customName ?? url.lastPathComponent
         case .separator: ""
         case .volume(let volume): volume.name
@@ -203,13 +202,8 @@ struct DockItem: Identifiable, Equatable {
         return false
     }
 
-    var isMediumAppsDivider: Bool {
-        if case .separator(let token) = kind { return token == DockItem.mediumAppsDividerToken }
-        return false
-    }
-
     var isImplicitSeparator: Bool {
-        isPinDivider || isMediumAppsDivider
+        isPinDivider
     }
 
     var isApp: Bool {

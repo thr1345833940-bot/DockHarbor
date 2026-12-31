@@ -100,41 +100,19 @@ final class IconService {
         return image
     }
 
-    func overflowIcon(pointSize: CGFloat, scale: CGFloat, name: String) -> NSImage? {
-        let px = pixelSize(pointSize: pointSize, scale: scale)
-        let key = "overflow|\(px)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        let config = NSImage.SymbolConfiguration(pointSize: pointSize * 0.82, weight: .regular)
-        guard let image = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: name)?
-            .withSymbolConfiguration(config) else { return nil }
-        image.isTemplate = true
-        cache.setObject(image, forKey: key)
-        return image
-    }
-
-    /// A light stack preview: a few real app icons remain visible through the folder's open face.
-    func mediumAppsIcon(
-        folder: URL = Persistence.shared.mediumAppsURL, pointSize: CGFloat, scale: CGFloat
+    /// A 2×2 frosted mini-drawer previewing up to four hidden running apps at 86% optical scale.
+    func overflowIcon(
+        urls: [URL], pointSize: CGFloat, scale: CGFloat, appearance: NSAppearance
     ) -> NSImage {
-        let stamp = modificationStamp(of: folder, cached: true)
+        let previewURLs = Array(urls.prefix(4))
         let px = pixelSize(pointSize: pointSize, scale: scale)
-        let key = "medium-apps|\(folder.path)|\(px)|\(stamp)" as NSString
+        let signature = previewURLs
+            .map { "\($0.path):\(modificationStamp(of: $0, cached: true))" }
+            .joined(separator: ",")
+        let key = "overflow-drawer|\(px)|\(appearance.name.rawValue)|\(signature)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
 
-        let urls = ((try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
-            .filter { $0.pathExtension == "app" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .prefix(4)
-        let side = pointSize * 0.40
-        let inset = pointSize * 0.05
-        let positions = [
-            NSPoint(x: inset, y: pointSize * 0.53),
-            NSPoint(x: pointSize * 0.53, y: pointSize * 0.53),
-            NSPoint(x: inset, y: inset),
-            NSPoint(x: pointSize * 0.53, y: inset),
-        ]
-        let icons = urls.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        let icons = previewURLs.map { NSWorkspace.shared.icon(forFile: $0.path) }
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: px, pixelsHigh: px,
@@ -145,20 +123,52 @@ final class IconService {
         ) else { return NSImage() }
         rep.size = NSSize(width: pointSize, height: pointSize)
 
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let boxSide = (pointSize * 0.86).rounded()
+        let boxOrigin = ((pointSize - boxSide) / 2).rounded()
+        let boxRect = NSRect(x: boxOrigin, y: boxOrigin, width: boxSide, height: boxSide)
+        let cornerRadius = boxSide * 0.24
+
+        let pad = boxSide * 0.12
+        let gap = boxSide * 0.06
+        let cellSide = (boxSide - pad * 2 - gap) / 2
+        let positions = [
+            NSPoint(x: boxRect.minX + pad, y: boxRect.maxY - pad - cellSide),
+            NSPoint(x: boxRect.minX + pad + cellSide + gap, y: boxRect.maxY - pad - cellSide),
+            NSPoint(x: boxRect.minX + pad, y: boxRect.minY + pad),
+            NSPoint(x: boxRect.minX + pad + cellSide + gap, y: boxRect.minY + pad),
+        ]
+
         NSGraphicsContext.saveGraphicsState()
         if let context = NSGraphicsContext(bitmapImageRep: rep) {
             NSGraphicsContext.current = context
             context.imageInterpolation = .high
-            for (icon, origin) in zip(icons, positions) {
-                icon.draw(in: NSRect(origin: origin, size: NSSize(width: side, height: side)),
-                          from: .zero, operation: .sourceOver, fraction: 0.86)
+            appearance.performAsCurrentDrawingAppearance {
+                let fillPath = NSBezierPath(roundedRect: boxRect, xRadius: cornerRadius, yRadius: cornerRadius)
+                let fillColor = isDark
+                    ? NSColor.white.withAlphaComponent(0.085)
+                    : NSColor.black.withAlphaComponent(0.05)
+                fillColor.setFill()
+                fillPath.fill()
+
+                for (icon, origin) in zip(icons, positions) {
+                    icon.draw(
+                        in: NSRect(origin: origin, size: NSSize(width: cellSide, height: cellSide)),
+                        from: .zero, operation: .sourceOver, fraction: 0.94)
+                }
+
+                let strokeRect = boxRect.insetBy(dx: 0.5, dy: 0.5)
+                let strokePath = NSBezierPath(
+                    roundedRect: strokeRect,
+                    xRadius: max(2, cornerRadius - 0.5),
+                    yRadius: max(2, cornerRadius - 0.5))
+                let strokeColor = isDark
+                    ? NSColor.white.withAlphaComponent(0.20)
+                    : NSColor.black.withAlphaComponent(0.14)
+                strokeColor.setStroke()
+                strokePath.lineWidth = 1
+                strokePath.stroke()
             }
-            let outline = NSBezierPath(roundedRect: NSRect(
-                x: 0.5, y: 0.5, width: pointSize - 1, height: pointSize - 1),
-                xRadius: pointSize * 0.17, yRadius: pointSize * 0.17)
-            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-            outline.lineWidth = max(0.7, pointSize * 0.035)
-            outline.stroke()
         }
         NSGraphicsContext.restoreGraphicsState()
 

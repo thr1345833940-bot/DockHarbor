@@ -15,12 +15,6 @@ extension AppDelegate {
             options.addItem(action(
                 String(localized: "Keep in Bar", comment: "Menu item: pin this app so it stays when it quits"),
                 item, #selector(togglePin(_:)), state: model.isPinned(item)))
-            let inMediumApps = model.isInMediumApps(item)
-            options.addItem(action(
-                inMediumApps
-                    ? String(localized: "Remove from Medium Apps", comment: "Remove an app from the occasional-use stack")
-                    : String(localized: "Add to Medium Apps", comment: "Add an app to the occasional-use stack"),
-                item, #selector(toggleMediumApps(_:)), state: inMediumApps))
             addRenameItems(to: options, for: item)
             options.addItem(action(
                 String(localized: "Show in Finder", comment: "Menu item: reveal this item in Finder"),

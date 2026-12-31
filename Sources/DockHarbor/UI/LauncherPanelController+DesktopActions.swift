@@ -297,6 +297,19 @@ extension LauncherPanelController {
         let menu = managedMenu()
 
         if showingToolbox {
+            menu.addItem(command(String(localized: "Manage Built-in Tools…")) { [weak self] in
+                self?.toolbox?.isShowingCatalog = true
+            })
+            let editTitle = toolbox?.isEditingWall == true
+                ? String(localized: "Done Editing Layout")
+                : String(localized: "Edit Tile Layout")
+            menu.addItem(command(editTitle) { [weak self] in
+                self?.toolbox?.isEditingWall.toggle()
+            })
+            menu.addItem(.separator())
+            menu.addItem(command(String(localized: "Add CLI Tool")) { [weak self] in
+                self?.toolbox?.presentNewCLITool()
+            })
             menu.addItem(command(String(localized: "Open Tool Configuration Folder")) { [weak self] in
                 self?.toolbox?.openConfigurationFolder()
                 self?.close(didLaunch: true)

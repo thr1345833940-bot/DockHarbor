@@ -37,6 +37,14 @@ final class LauncherDesktopScrollView: NSScrollView {
     }
 }
 
+@MainActor
+private final class LauncherSegmentButton: NSButton {
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: ceil(base.width) + 22, height: 24)
+    }
+}
+
 /// Neutral macOS HIG frosted segmented control (no harsh system-blue fill).
 /// Preserves the minimal `NSSegmentedControl` surface used by controller and tests.
 @MainActor
@@ -45,7 +53,7 @@ final class LauncherSegmentedControl: NSView {
     var action: Selector?
 
     private var labels: [String]
-    private var buttons: [NSButton] = []
+    private var buttons: [LauncherSegmentButton] = []
     private let stack = NSStackView()
 
     var segmentCount: Int {
@@ -114,8 +122,9 @@ final class LauncherSegmentedControl: NSView {
             view.removeFromSuperview()
         }
         buttons = labels.indices.map { index in
-            let button = NSButton()
+            let button = LauncherSegmentButton()
             button.isBordered = false
+            button.alignment = .center
             button.setButtonType(.onOff)
             button.cell?.lineBreakMode = .byTruncatingTail
             button.wantsLayer = true
@@ -146,6 +155,9 @@ final class LauncherSegmentedControl: NSView {
             layer?.backgroundColor = (isDark
                 ? NSColor.black.withAlphaComponent(0.24)
                 : NSColor.black.withAlphaComponent(0.06)).cgColor
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byTruncatingTail
             for (index, button) in buttons.enumerated() {
                 let active = index == selectedSegment
                 button.state = active ? .on : .off
@@ -153,11 +165,13 @@ final class LauncherSegmentedControl: NSView {
                     ? NSColor.labelColor.withAlphaComponent(0.95)
                     : NSColor.labelColor.withAlphaComponent(0.46)
                 button.attributedTitle = NSAttributedString(
-                    string: "  " + labels[index] + "  ",
+                    string: labels[index],
                     attributes: [
                         .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
                         .foregroundColor: textColor,
+                        .paragraphStyle: paragraph,
                     ])
+                button.invalidateIntrinsicContentSize()
                 button.layer?.backgroundColor = active
                     ? (isDark ? NSColor.white.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.82)).cgColor
                     : NSColor.clear.cgColor
@@ -182,16 +196,20 @@ final class LauncherFilterPill: NSButton {
     }
 
     private let pillTitle: String
+    private let showsStatusDot: Bool
     private let indicator = CALayer()
 
-    init(title: String, symbolName: String = "") {
+    init(title: String, symbolName: String = "", showsStatusDot: Bool = false) {
         self.pillTitle = title
+        self.showsStatusDot = showsStatusDot
         _ = symbolName
         super.init(frame: .zero)
         isBordered = false
+        alignment = .center
         wantsLayer = true
         refusesFirstResponder = true
-        imagePosition = .noImage
+        imagePosition = showsStatusDot ? .imageLeading : .noImage
+        imageHugsTitle = true
         font = .systemFont(ofSize: 11.5, weight: .medium)
         indicator.cornerRadius = 0.75
         layer?.addSublayer(indicator)
@@ -208,7 +226,8 @@ final class LauncherFilterPill: NSButton {
 
     override func layout() {
         super.layout()
-        indicator.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 1.5)
+        // NSButton uses flipped coordinates (y = 0 at top), so the bottom underline sits near bounds.height.
+        indicator.frame = NSRect(x: 2, y: max(0, bounds.height - 2.5), width: max(0, bounds.width - 4), height: 1.5)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -217,20 +236,34 @@ final class LauncherFilterPill: NSButton {
     }
 
     private func updateAppearance() {
-        let textColor: NSColor = isSelectedPill
-            ? NSColor.labelColor.withAlphaComponent(0.94)
-            : NSColor.labelColor.withAlphaComponent(0.44)
-        attributedTitle = NSAttributedString(
-            string: pillTitle,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-                .foregroundColor: textColor,
-            ])
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let textColor: NSColor = isSelectedPill
+                ? NSColor.labelColor.withAlphaComponent(0.94)
+                : NSColor.labelColor.withAlphaComponent(0.44)
+            attributedTitle = NSAttributedString(
+                string: pillTitle,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+                    .foregroundColor: textColor,
+                ])
+            if showsStatusDot {
+                let dotColor = NSColor.systemGreen.withAlphaComponent(isSelectedPill ? 0.95 : 0.65)
+                image = Self.makeStatusDotImage(color: dotColor)
+            } else {
+                image = nil
+            }
             layer?.backgroundColor = NSColor.clear.cgColor
             indicator.backgroundColor = isSelectedPill
                 ? NSColor.labelColor.withAlphaComponent(0.72).cgColor
                 : NSColor.clear.cgColor
+        }
+    }
+
+    private static func makeStatusDotImage(color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 10, height: 8), flipped: false) { _ in
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 0, y: 1, width: 6, height: 6)).fill()
+            return true
         }
     }
 }

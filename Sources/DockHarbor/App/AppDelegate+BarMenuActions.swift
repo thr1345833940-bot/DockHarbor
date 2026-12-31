@@ -7,12 +7,6 @@ extension AppDelegate {
         model.togglePin(item)
     }
 
-    @objc func toggleMediumApps(_ sender: NSMenuItem) {
-        guard let item = item(from: sender) else { return }
-        model.toggleMediumApps(item)
-        coordinator.rebuildIcons()
-    }
-
     func appName(for item: DockItem) -> String {
         if case .window(let ref, _) = item.kind { return ref.name }
         return item.displayName
@@ -133,11 +127,6 @@ extension AppDelegate {
     @objc func openItem(_ sender: NSMenuItem) {
         guard let item = item(from: sender) else { return }
         model.activate(item)
-    }
-
-    @objc func openHiddenItem(_ sender: NSMenuItem) {
-        guard let item = item(from: sender) else { return }
-        model.bringHiddenAppForward(item)
     }
 
     func ejectItem(for volume: MountedVolume, item: DockItem) -> NSMenuItem {

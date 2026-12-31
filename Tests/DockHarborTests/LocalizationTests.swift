@@ -45,6 +45,17 @@ import TrashKit
         return found
     }()
 
+    @Test func scannerRecognizesExplicitPunctuationKeysAndIgnoresSymbolNames() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".swift")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try """
+        let label = String(localized: "+ Pin")
+        Label("Selected", systemImage: "checkmark")
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let keys = Set(try LocalizableScan.scan(file: file).map(\.pattern))
+        #expect(keys == ["+ Pin", "Selected"])
+    }
+
     // MARK: - The catalogue covers the source
 
     @Test func everyLocalizableStringHasAnEnglishEntry() throws {

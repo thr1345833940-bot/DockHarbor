@@ -136,7 +136,6 @@ private func makeModel(
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
     let persistence = Persistence(directory: directory)
-    persistence.markMediumAppsFolderAddedToBar()
     var pinned: [PersistedItem] = []
     if let folder { pinned.append(try #require(PersistedItem.make(for: folder))) }
     // An empty layout is replaced by the default one, so a bar with nothing pinned gets a separator.

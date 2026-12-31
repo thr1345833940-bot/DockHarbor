@@ -38,29 +38,73 @@ extension ToolboxTool {
     func inputLost() { shutdown() }
 }
 
+public enum ToolboxTileSize: String, Codable, CaseIterable, Sendable, Identifiable {
+    case compact = "1x1"
+    case wide = "2x1"
+    case large = "2x2"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .compact: "1×1"
+        case .wide: "2×1"
+        case .large: "2×2"
+        }
+    }
+
+    public var columns: Int {
+        switch self {
+        case .compact: 1
+        case .wide, .large: 2
+        }
+    }
+
+    public var rows: Int {
+        switch self {
+        case .compact, .wide: 1
+        case .large: 2
+        }
+    }
+}
+
+@MainActor
+struct ToolboxQuickPreset: Identifiable {
+    let id: String
+    let label: String
+    let isSelected: Bool
+    let apply: () -> Void
+}
+
 /// Lightweight metadata and factories. Listing/searching and rendering an options menu must not
 /// create a runtime instance. New tools register a definition and implement their own runtime file.
 @MainActor
 struct ToolboxToolDefinition: Identifiable {
     let id: String
     let title: String
+    var shortTitle: String? = nil
     let symbol: String
     let category: ToolboxCategory
     let interaction: ToolboxInteraction
     var defaultPinned = false
+    var defaultTileSize: ToolboxTileSize = .wide
+    var allowedTileSizes: [ToolboxTileSize] = [.compact, .wide]
     var keywords: [String] = []
     var allowsShortcut = true
     var suppressesHotKeys = false
     var reportsActivity = true
     var shouldRestore: (ToolboxToolContext) -> Bool = { _ in false }
     var options: (ToolboxToolContext) -> AnyView? = { _ in nil }
+    var quickPresets: (ToolboxToolContext) -> [ToolboxQuickPreset] = { _ in [] }
     let make: (ToolboxToolContext) -> any ToolboxTool
+
+    var compactTitle: String { shortTitle ?? title }
 
     func matches(_ query: String) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if category.title.localizedCaseInsensitiveCompare(trimmed) == .orderedSame { return true }
         let terms = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-        let candidates = [id, title] + keywords
+        let candidates = [id, title] + (shortTitle.map { [$0] } ?? []) + keywords
         return terms.allSatisfy { term in
             candidates.contains { $0.localizedCaseInsensitiveContains(term) }
         }

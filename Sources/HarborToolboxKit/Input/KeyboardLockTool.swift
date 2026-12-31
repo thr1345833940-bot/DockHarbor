@@ -117,8 +117,10 @@ extension KeyboardLockTool {
 
     static var definition: ToolboxToolDefinition {
         ToolboxToolDefinition(
-            id: "keyboard", title: String(localized: "Keyboard cleaning lock"), symbol: "keyboard",
+            id: "keyboard", title: String(localized: "Keyboard cleaning lock"),
+            shortTitle: String(localized: "Key Lock"), symbol: "keyboard",
             category: .input, interaction: .toggle, defaultPinned: true,
+            defaultTileSize: .wide, allowedTileSizes: [.compact, .wide, .large],
             keywords: ["keyboard", "clean", "lock", "键盘", "鍵盤", "清洁", "清潔", "suo"],
             suppressesHotKeys: true,
             options: { context in
@@ -137,6 +139,21 @@ extension KeyboardLockTool {
                     }
                     Button("Input permission…") { context.requestInputAuthorization() }
                 })
+            },
+            quickPresets: { context in
+                let selected = context.integer("minutes", default: 5)
+                let locked = context.activity().isActive
+                return [2, 5, 15].map { minutes in
+                    ToolboxQuickPreset(
+                        id: "minutes-\(minutes)",
+                        label: String(localized: "\(minutes) min"),
+                        isSelected: selected == minutes,
+                        apply: {
+                            guard !locked else { return }
+                            context.set("minutes", minutes)
+                        }
+                    )
+                }
             },
             make: { KeyboardLockTool(context: $0) })
     }

@@ -305,3 +305,112 @@ private func isPTYTestExecutable(_ url: URL) -> Bool {
     #expect(attributes[.modificationDate] as? Date == oldDate)
     await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
 }
+
+@Test func bentoSolverPacksDenseAcross6And4Columns() {
+    // Prototype default mix: 2x2 + 2x1 + 2x1 + 2x1 + 1x1 + 1x1 fills 6x2 with zero gaps.
+    let spans: [(Int, Int)] = [(2, 2), (2, 1), (2, 1), (2, 1), (1, 1), (1, 1)]
+    let sixCol = ToolboxBentoSolver.solve(spans: spans, columns: 6)
+    #expect(sixCol.totalRows == 2)
+    #expect(sixCol.placements == [
+        .init(column: 0, row: 0, colSpan: 2, rowSpan: 2),
+        .init(column: 2, row: 0, colSpan: 2, rowSpan: 1),
+        .init(column: 4, row: 0, colSpan: 2, rowSpan: 1),
+        .init(column: 2, row: 1, colSpan: 2, rowSpan: 1),
+        .init(column: 4, row: 1, colSpan: 1, rowSpan: 1),
+        .init(column: 5, row: 1, colSpan: 1, rowSpan: 1),
+    ])
+
+    let fourCol = ToolboxBentoSolver.solve(spans: spans, columns: 4)
+    #expect(fourCol.totalRows == 3)
+    #expect(fourCol.placements[0] == .init(column: 0, row: 0, colSpan: 2, rowSpan: 2))
+    #expect(fourCol.placements[1] == .init(column: 2, row: 0, colSpan: 2, rowSpan: 1))
+    #expect(fourCol.placements[2] == .init(column: 2, row: 1, colSpan: 2, rowSpan: 1))
+    #expect(fourCol.placements[3] == .init(column: 0, row: 2, colSpan: 2, rowSpan: 1))
+    #expect(fourCol.placements[4] == .init(column: 2, row: 2, colSpan: 1, rowSpan: 1))
+    #expect(fourCol.placements[5] == .init(column: 3, row: 2, colSpan: 1, rowSpan: 1))
+}
+
+@MainActor
+@Test func tileSizePersistenceAndTransientEscapeStack() async throws {
+    let directory = tempDirectory()
+    let controller = HarborToolboxController(root: directory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    controller.setTileSize(.large, for: "keyboard")
+    // Scroll only allows compact & wide, so large must be ignored.
+    controller.setTileSize(.large, for: "scroll")
+    controller.setTileSize(.compact, for: "scroll")
+
+    let reloaded = ToolboxRegistry(root: directory).loadSettings()
+    #expect(reloaded.nativeTileSizes["keyboard"] == .large)
+    #expect(reloaded.nativeTileSizes["scroll"] == .compact)
+
+    controller.isEditingWall = true
+    controller.isShowingCatalog = true
+    #expect(controller.isPresentingModal)
+    #expect(controller.dismissTransientState())
+    #expect(!controller.isShowingCatalog)
+    #expect(controller.isEditingWall)
+    #expect(controller.dismissTransientState())
+    #expect(!controller.isEditingWall)
+    #expect(!controller.dismissTransientState())
+
+    controller.resetWallLayout()
+    #expect(ToolboxRegistry(root: directory).loadSettings().nativeTileSizes.isEmpty)
+    await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
+}
+
+@MainActor
+@Test func tileDragCancellationAndDropPreserveModalAndOrderContracts() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let controller = HarborToolboxController(root: directory)
+    controller.setPanelVisible(true)
+    let original = controller.builtins.map(\.id)
+    #expect(!controller.beginTileDrag("keyboard"))
+    controller.isEditingWall = true
+    #expect(!controller.dropTile("keyboard", onto: "scroll"))
+    #expect(controller.beginTileDrag("keyboard"))
+    #expect(controller.isPresentingModal)
+    #expect(!controller.beginTileDrag("scroll"))
+    // Leaving a target is not the end of the AppKit session. A canceled session clears the guard.
+    controller.endTileDrag("keyboard")
+    #expect(!controller.isPresentingModal)
+    #expect(controller.builtins.map(\.id) == original)
+
+    #expect(controller.beginTileDrag("keyboard"))
+    #expect(controller.dropTile("keyboard", onto: "scroll"))
+    #expect(controller.isDraggingTile)
+    controller.endTileDrag("keyboard")
+    #expect(!controller.isPresentingModal)
+    #expect(controller.builtins.map(\.id) == Array(original.reversed()))
+    #expect(controller.beginTileDrag("scroll"))
+    #expect(controller.dismissTransientState())
+    #expect(!controller.isDraggingTile)
+    #expect(!controller.isPresentingModal)
+
+    controller.isEditingWall = true
+    #expect(controller.beginTileDrag("keyboard"))
+    controller.isEditingWall = false
+    #expect(!controller.isDraggingTile)
+    controller.isEditingWall = true
+    #expect(controller.beginTileDrag("keyboard"))
+    controller.setPanelVisible(false)
+    #expect(!controller.isDraggingTile)
+    #expect(!controller.isEditingWall)
+    await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
+}
+
+@MainActor
+@Test func compactTilesKeepNativeOptionsWithoutCreatingRuntime() async throws {
+    let directory = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let controller = HarborToolboxController(root: directory)
+    for tool in controller.builtins {
+        controller.setTileSize(.compact, for: tool.id)
+        #expect(controller.tileSize(for: tool) == .compact)
+        #expect(controller.nativeOptions(for: tool) != nil)
+    }
+    #expect(controller.nativeCatalog.initializedIDs.isEmpty)
+    await withCheckedContinuation { continuation in controller.shutdown { continuation.resume() } }
+}

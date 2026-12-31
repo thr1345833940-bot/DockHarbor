@@ -173,10 +173,15 @@ final class ItemView: NSView {
         }
 
         if let icon {
-            // Hidden apps read as dimmed, matching how the system Dock treats them.
-            let drawRect = item.isAppsMenu
-                ? iconRect.insetBy(dx: -metrics.iconSize * 0.08, dy: -metrics.iconSize * 0.08)
-                : iconRect
+            // Give icons inside labelled task capsules vertical breathing room (~76% of iconSize)
+            // and keep the launcher icon optically aligned without negative overflow.
+            let drawRect: NSRect
+            if showsLabel {
+                let inset = (metrics.iconSize * 0.12).rounded()
+                drawRect = iconRect.insetBy(dx: inset, dy: inset)
+            } else {
+                drawRect = iconRect
+            }
             icon.draw(
                 in: drawRect,
                 from: .zero,
@@ -395,19 +400,19 @@ final class ItemView: NSView {
         guard let badge = item.badge, badge > 0 else { return }
 
         let text = (badge > 99 ? "99+" : "\(badge)") as NSString
-        let height = max(11, (metrics.iconSize * 0.44).rounded())
+        let height = max(11, (metrics.iconSize * 0.36).rounded())
         let font = NSFont.systemFont(ofSize: (height * 0.68).rounded(), weight: .semibold)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.white,
         ]
         let textSize = text.size(withAttributes: attributes)
-        let width = max(height, ceil(textSize.width) + height * 0.55)
+        let width = max(height, ceil(textSize.width) + height * 0.52)
 
         let icon = iconRect
         var rect = NSRect(
-            x: icon.maxX - width * 0.55,
-            y: icon.maxY - height * 0.45,
+            x: icon.maxX - width * 0.52,
+            y: icon.maxY - height * 0.42,
             width: width,
             height: height)
         // Kept inside the cell's own slab, which on a bar exactly as thick as the icon is the
@@ -419,9 +424,8 @@ final class ItemView: NSView {
         let path = NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2)
         NSColor.systemRed.setFill()
         path.fill()
-        // A hairline of the bar's own material keeps the capsule legible against a busy icon.
-        NSColor.windowBackgroundColor.withAlphaComponent(0.85).setStroke()
-        path.lineWidth = 1
+        NSColor.black.withAlphaComponent(0.14).setStroke()
+        path.lineWidth = 0.5
         path.stroke()
 
         text.draw(
@@ -593,35 +597,87 @@ final class ItemView: NSView {
     }
 
     private func drawBackground() {
-        var alpha = 0.0
-        // Without the indicator lane, the fill *is* the running indicator — the taskbar idiom.
-        if item.isRunning && !item.isUnmarked && !usesIndicatorLane {
-            alpha = item.isFrontmost ? 0.16 : 0.07
-        }
-        if isHovered || hasKeyboardFocus { alpha += 0.10 }
-        if isDropTarget { alpha = 0.22 }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let rect = backgroundRect
+        let radius = max(4, metrics.iconSize * 0.22)
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let isRunningTask = item.isRunning && !item.isUnmarked && !usesIndicatorLane
+        let isActiveFront = isRunningTask && item.isFrontmost
 
-        let radius = max(4, metrics.iconSize * 0.2)
-        let path = NSBezierPath(roundedRect: backgroundRect, xRadius: radius, yRadius: radius)
-
-        if item.needsAttention {
-            // Amber rather than the accent colour: the accent is already the drop target's, and an
-            // app asking for you should not look like a place to drop a file.
-            NSColor.systemOrange.withAlphaComponent(0.10 + 0.13 * attentionPhase).setFill()
+        if item.needsAttention && !isActiveFront {
+            // Softened amber wash + pulsing bottom pill so attention cues stay clear without stealing
+            // visual dominance from the active frontmost window.
+            NSColor.systemOrange.withAlphaComponent(0.09 + 0.06 * attentionPhase).setFill()
             path.fill()
-            NSColor.systemOrange.withAlphaComponent(0.50 + 0.35 * attentionPhase).setStroke()
-            path.lineWidth = 1.5
-            path.stroke()
-        }
-
-        if alpha > 0 {
-            NSColor.labelColor.withAlphaComponent(alpha).setFill()
+            let strokePath = NSBezierPath(
+                roundedRect: rect.insetBy(dx: 0.375, dy: 0.375),
+                xRadius: max(2, radius - 0.375),
+                yRadius: max(2, radius - 0.375))
+            NSColor.systemOrange.withAlphaComponent(0.26 + 0.16 * attentionPhase).setStroke()
+            strokePath.lineWidth = 0.75
+            strokePath.stroke()
+        } else if isActiveFront {
+            let fill = isDark
+                ? NSColor.white.withAlphaComponent(0.17)
+                : NSColor.white.withAlphaComponent(0.85)
+            fill.setFill()
+            path.fill()
+            let rimPath = NSBezierPath(
+                roundedRect: rect.insetBy(dx: 0.25, dy: 0.25),
+                xRadius: max(2, radius - 0.25),
+                yRadius: max(2, radius - 0.25))
+            let rim = isDark
+                ? NSColor.white.withAlphaComponent(0.18)
+                : NSColor.black.withAlphaComponent(0.09)
+            rim.setStroke()
+            rimPath.lineWidth = 0.5
+            rimPath.stroke()
+        } else if isRunningTask {
+            let baseAlpha: CGFloat = isDark ? 0.035 : 0.03
+            NSColor.labelColor.withAlphaComponent(baseAlpha).setFill()
             path.fill()
         }
+
+        if isHovered || hasKeyboardFocus {
+            let hoverAlpha: CGFloat = isActiveFront ? 0.04 : (isDark ? 0.08 : 0.06)
+            NSColor.labelColor.withAlphaComponent(hoverAlpha).setFill()
+            path.fill()
+        }
+
         if isDropTarget {
+            NSColor.labelColor.withAlphaComponent(0.22).setFill()
+            path.fill()
             NSColor.controlAccentColor.setStroke()
             path.lineWidth = 1.5
             path.stroke()
+        }
+
+        // Bottom centered indicator pill for the active frontmost window (or pulsing amber cue).
+        if showsLabel && !usesIndicatorLane && !edge.isVertical {
+            if isActiveFront {
+                let pillWidth: CGFloat = min(16, max(10, rect.width * 0.18))
+                let pillHeight: CGFloat = 2.5
+                let pillRect = NSRect(
+                    x: rect.midX - pillWidth / 2,
+                    y: rect.minY + 2,
+                    width: pillWidth,
+                    height: pillHeight)
+                let pillColor = isDark
+                    ? NSColor.white.withAlphaComponent(0.92)
+                    : NSColor.controlAccentColor
+                pillColor.setFill()
+                NSBezierPath(roundedRect: pillRect, xRadius: pillHeight / 2, yRadius: pillHeight / 2).fill()
+            } else if item.needsAttention {
+                let pillWidth: CGFloat = min(14, max(10, rect.width * 0.16))
+                let pillHeight: CGFloat = 2.5
+                let pillRect = NSRect(
+                    x: rect.midX - pillWidth / 2,
+                    y: rect.minY + 2,
+                    width: pillWidth,
+                    height: pillHeight)
+                NSColor.systemOrange.withAlphaComponent(0.45 + 0.55 * attentionPhase).setFill()
+                NSBezierPath(roundedRect: pillRect, xRadius: pillHeight / 2, yRadius: pillHeight / 2).fill()
+            }
         }
     }
 
@@ -636,7 +692,7 @@ final class ItemView: NSView {
     private func drawKeyboardFocus() {
         let width = max(2, (metrics.iconSize * 0.09).rounded())
         let rect = backgroundRect.insetBy(dx: width / 2, dy: width / 2)
-        let radius = max(2, max(4, metrics.iconSize * 0.2) - width / 2)
+        let radius = max(2, max(4, metrics.iconSize * 0.22) - width / 2)
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         path.lineWidth = width
         NSColor.keyboardFocusIndicatorColor.withAlphaComponent(1).setStroke()
@@ -644,13 +700,20 @@ final class ItemView: NSView {
     }
 
     private func drawLabel() {
-        let x = iconRect.maxX + metrics.labelGap
+        let inset = (metrics.iconSize * 0.12).rounded()
+        let x = iconRect.maxX - (inset * 0.4).rounded() + metrics.labelGap
         let width = bounds.maxX - metrics.horizontalPadding - x
         guard width > 8 else { return }
 
+        let font = item.isFrontmost
+            ? NSFont.systemFont(ofSize: metrics.labelFontSize, weight: .medium)
+            : metrics.labelFont
+        let textColor = item.isFrontmost
+            ? NSColor.labelColor.withAlphaComponent(0.96)
+            : NSColor.labelColor.withAlphaComponent(0.72)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: metrics.labelFont,
-            .foregroundColor: item.isFrontmost ? NSColor.labelColor : NSColor.secondaryLabelColor,
+            .font: font,
+            .foregroundColor: textColor,
             .paragraphStyle: Self.truncatingParagraphStyle,
         ]
         let name = item.displayName

@@ -29,8 +29,6 @@
 "Hidden Apps" = "已隐藏的应用";
 
 /* Add or remove an app from the user-curated occasional-use stack. */
-"Add to Medium Apps" = "加入中频应用";
-"Remove from Medium Apps" = "从中频应用中移除";
 
 /* Alert body after a disk refused to eject: the system's reason, then what Force Eject costs
    AppDelegate.swift:1312 */
@@ -1700,7 +1698,6 @@
 
 
 
-"Medium Apps" = "中频应用";
 "Hide it and the bar's Apps Menu becomes the way in: the gear beside its search field opens this window, so you can bring the icon back." = "隐藏后，可通过栏上的应用菜单进入设置：搜索栏旁边的齿轮按钮会打开此窗口，便于随时恢复菜单栏图标。";
 "Approve DockHarbor under System Settings ▸ General ▸ Login Items." = "请在“系统设置 ▸ 通用 ▸ 登录项与扩展”中允许 DockHarbor。";
 "Virtual" = "虚拟分屏";
@@ -1916,3 +1913,29 @@
 "Unpin panel" = "取消固定面板";
 "Power Options" = "电源选项";
 "Open Tool Configuration Folder" = "打开工具配置文件夹";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ 上墙";
+"Add CLI Tool" = "添加 CLI 工具";
+"Add tool" = "添加工具";
+"CLI workbench" = "无头 CLI 工作台";
+"Config folder" = "配置目录";
+"Done" = "完成";
+"Done Editing Layout" = "完成布局编辑";
+"Done editing layout" = "完成布局编辑";
+"Drag to reorder · Click corner to resize" = "拖拽换位 · 点击右下角切换尺寸";
+"Edit Tile Layout" = "编辑磁贴布局";
+"Edit layout" = "编辑布局";
+"Key Lock" = "键盘锁";
+"Manage Built-in Tools…" = "管理内置工具…";
+"Manage built-in tools" = "管理内置工具";
+"Native tools" = "原生工具墙";
+"No matching native tools" = "没有匹配的原生工具";
+"No running native tools" = "当前没有运行中的原生工具";
+"Pinned" = "已上墙";
+"Reset toolbox layout" = "重置工具箱布局";
+"Scroll" = "滚轮反转";
+"Switch tile size" = "切换磁贴尺寸";
+"Tile size" = "磁贴尺寸";
+"Unpinned" = "未上墙";
+"Show All" = "全部显示";

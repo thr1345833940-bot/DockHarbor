@@ -497,6 +497,8 @@ struct Settings: Codable, Equatable, Sendable {
     /// desktop counts as having none.
     var windowlessApps: WindowlessApps = .marked
     var showTrash: Bool = true
+    /// Places the Hidden Apps drawer to the left of the Trash on the far right (user-swappable via drag).
+    var overflowBeforeTrash: Bool = true
     /// A cell beside the Trash for each disk, disk image and server that is mounted, with Eject on
     /// it — the things Finder puts on the desktop, for a desktop that is under windows.
     ///
@@ -694,6 +696,7 @@ struct Settings: Codable, Equatable, Sendable {
         let wasUnmarking = legacy?.lenient(.onlyMarkAppsWithWindows, false) ?? false
         windowlessApps = c.lenient(.windowlessApps, wasUnmarking ? .unmarked : d.windowlessApps)
         showTrash = c.lenient(.showTrash, d.showTrash)
+        overflowBeforeTrash = c.lenient(.overflowBeforeTrash, d.overflowBeforeTrash)
         showVolumes = c.lenient(.showVolumes, d.showVolumes)
         showClock = c.lenient(.showClock, d.showClock)
         clockStyle = c.lenient(.clockStyle, d.clockStyle)
@@ -733,5 +736,18 @@ extension KeyedDecodingContainer {
         // `try?` flattens here, so a thrown error and an absent key both arrive as nil — which is
         // exactly the behaviour we want: either way, fall back.
         (try? decodeIfPresent(T.self, forKey: key)) ?? fallback
+    }
+}
+
+extension Settings {
+    /// The trailing controls have their own order, independent of application sorting.
+    func reorderingTrailingItem(_ item: DockItem, to index: Int, in items: [DockItem]) -> Settings? {
+        guard item.isTrash || item.isOverflow,
+              let trash = items.firstIndex(where: \.isTrash),
+              let overflow = items.firstIndex(where: \.isOverflow),
+              (min(trash, overflow)...(max(trash, overflow) + 1)).contains(index) else { return nil }
+        var updated = self
+        updated.overflowBeforeTrash = item.isOverflow ? index <= trash : index > overflow
+        return updated
     }
 }

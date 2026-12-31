@@ -48,7 +48,6 @@ private func makeModel(mounts: Mounts) throws -> (DockModel, Persistence, URL) {
         .appendingPathComponent("dockharbor-unmounted-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let persistence = Persistence(directory: directory)
-    persistence.markMediumAppsFolderAddedToBar()
     persistence.saveLayout([.separator(), photos])
 
     var settings = Settings()
@@ -95,7 +94,6 @@ private func makeModel(mounts: Mounts) throws -> (DockModel, Persistence, URL) {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let persistence = Persistence(directory: directory)
-    persistence.markMediumAppsFolderAddedToBar()
     let deleted = PersistedItem(kind: .folder, path: "/Users/dockharbor-nobody/Deleted", name: "Deleted")
     let separator = PersistedItem.separator()
     persistence.saveLayout([separator, photos, deleted])
@@ -128,7 +126,6 @@ private func makeModel(mounts: Mounts) throws -> (DockModel, Persistence, URL) {
     // which is what it does once the disk is back.
     stored.path = "/Volumes/DockHarbor Test Disk/Photos"
     let persistence = Persistence(directory: directory)
-    persistence.markMediumAppsFolderAddedToBar()
     persistence.saveLayout([stored])
     try FileManager.default.removeItem(at: folder)
 

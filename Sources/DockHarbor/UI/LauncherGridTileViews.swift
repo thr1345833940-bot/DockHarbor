@@ -358,7 +358,9 @@ final class LauncherGridButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         guard imagePosition != .noImage else { return }
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -408,7 +410,9 @@ final class LauncherLargeAppTile: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        }
     }
 
     override func mouseExited(with event: NSEvent) {

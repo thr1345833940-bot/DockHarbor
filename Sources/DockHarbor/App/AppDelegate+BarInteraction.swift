@@ -17,21 +17,6 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     func barContent(_ view: BarContentView, stackMenuFor item: DockItem) -> NSMenu? {
-        if item.isOverflow {
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            menu.minimumWidth = 220
-            let scale = view.window?.backingScaleFactor ?? 2
-            for hidden in model.overflowItems {
-                let entry = action(hidden.displayName, hidden, #selector(openHiddenItem(_:)))
-                entry.image = hidden.url.map {
-                    IconService.shared.icon(
-                        for: $0, key: hidden.iconOverrideKey, pointSize: 22, scale: scale)
-                }
-                menu.addItem(entry)
-            }
-            return menu
-        }
         if item.opensGroupedWindowMenu {
             let menu = NSMenu()
             menu.autoenablesItems = false
@@ -45,6 +30,41 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     func barContent(
+        _ view: BarContentView, showHiddenAppsAt anchor: NSRect, onDismiss: @escaping () -> Void
+    ) -> Bool {
+        hiddenApps.onActivate = { [weak self] item in
+            guard let self, let current = self.currentHiddenItem(item) else { return }
+            self.model.bringHiddenAppForward(current)
+        }
+        hiddenApps.onShowAll = { [weak self] in
+            guard let self else { return }
+            for hidden in self.model.overflowItems {
+                self.model.bringHiddenAppForward(hidden)
+            }
+        }
+        hiddenApps.onQuit = { [weak self] item in
+            guard let self, let current = self.currentHiddenItem(item) else { return }
+            self.model.quit(current)
+        }
+        hiddenApps.onForceQuit = { [weak self] item in
+            guard let self, let current = self.currentHiddenItem(item) else { return }
+            self.model.forceQuit(current)
+        }
+        return hiddenApps.toggle(
+            items: model.overflowItems,
+            anchor: anchor,
+            edge: coordinator.edge(for: view.window),
+            screen: view.window?.screen,
+            barFrame: coordinator.launcherBarFrame(for: view.window),
+            appearance: settings.appearance.nsAppearance,
+            onDismiss: onDismiss)
+    }
+
+    private func currentHiddenItem(_ item: DockItem) -> DockItem? {
+        model.overflowItems.first { $0.id == item.id && $0.pid == item.pid && $0.launchDate == item.launchDate }
+    }
+
+    func barContent(
         _ view: BarContentView, showLauncherAt anchor: NSRect, onDismiss: @escaping () -> Void
     ) -> Bool {
         launcher.toggle(
@@ -53,6 +73,13 @@ extension AppDelegate: BarContentViewDelegate {
     }
 
     func barContent(_ view: BarContentView, didMove item: DockItem, toVisualIndex index: Int) {
+        if item.isTrash || item.isOverflow {
+            let modelIndex = modelIndex(of: index, on: view)
+            guard let updated = settings.reorderingTrailingItem(item, to: modelIndex, in: model.items),
+                  updated != settings else { return }
+            apply(updated)
+            return
+        }
         // Arranging something by hand is a statement that you want it arranged by hand. Without
         // this the drop would be saved to disk and then immediately sorted away, which looks like
         // the bar refusing to move.

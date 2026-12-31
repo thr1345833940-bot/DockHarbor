@@ -99,26 +99,7 @@ final class DockModel {
         self.settings = settings
         self.isMountPoint = isMountPoint
 
-        let stored = persistence.loadLayout()
-        if stored.isEmpty {
-            pinned = persistence.defaultLayout()
-            persistence.saveLayout(pinned)
-        } else {
-            pinned = stored
-        }
-
-        // A user-curated stack for the apps used sometimes. Links keep the original bundles in
-        // Applications, so these shortcuts continue to follow app updates.
-        let addMediumAppsFolder = persistence.shouldAddMediumAppsFolderToBar()
-        let mediumAppsFolder = persistence.ensureMediumAppsFolder()
-        if addMediumAppsFolder,
-           !pinned.contains(where: { $0.path == mediumAppsFolder.path }),
-           let entry = PersistedItem.make(for: mediumAppsFolder) {
-            pinned.append(entry)
-            persistence.saveLayout(pinned)
-        }
-        persistence.markMediumAppsFolderAddedToBar()
-
+        pinned = persistence.loadInitialLayout()
         running.onChange = { [weak self] in self?.rebuild() }
         rebuild()
     }
@@ -210,7 +191,6 @@ final class DockModel {
                 resolved.append((entry, named(entry, DockItem(kind: .app(ref), isPinned: true))))
             case .folder:
                 var item = named(entry, DockItem(kind: .folder(url), isPinned: true))
-                item.isMediumAppsFolder = url.standardizedFileURL.path == persistence.mediumAppsURL.standardizedFileURL.path
                 item.stackSort = entry.stackSort ?? StackSort.defaultOrder(for: url)
                 resolved.append((entry, item))
             case .file:
@@ -296,11 +276,12 @@ final class DockModel {
                 trash.append(item)
             }
         }
+        if settings.overflowBeforeTrash, !overflowItems.isEmpty { trash.append(overflowItem()) }
         if settings.showTrash { trash.append(trashItem()) }
+        if !settings.overflowBeforeTrash, !overflowItems.isEmpty { trash.append(overflowItem()) }
         // After the Trash, so the clock is the very last thing on the bar — the end of the strip is
         // where every taskbar has put one, and it is the corner the eye goes to for the time.
         if settings.showClock { trash.append(DockItem(kind: .clock)) }
-        if !overflowItems.isEmpty { trash.append(DockItem(kind: .overflow)) }
 
         items = BarComposition.strip(
             leading: settings.showAppsMenu ? [DockItem(kind: .appsMenu)] : [],
@@ -370,6 +351,12 @@ final class DockModel {
             // A badge source can claim the Trash cell by bundle ID; otherwise it counts itself.
             item.badge = badges[DockModel.trashBadgeKey] ?? (trash.count > 0 ? trash.count : nil)
         }
+        return item
+    }
+
+    private func overflowItem() -> DockItem {
+        var item = DockItem(kind: .overflow)
+        item.overflowPreviewURLs = Array(overflowItems.compactMap(\.url).prefix(4))
         return item
     }
 
@@ -596,7 +583,7 @@ final class DockModel {
         // A disk stays beside the Trash, in name order. It is draggable only so it can be dropped
         // on the Trash, and moving it among the pins would pin it — a disk that is not plugged in
         // next time has nothing for a pin to point at.
-        if item.isVolume { return }
+        if item.isVolume || item.isTrash || item.isOverflow { return }
         if item.isWindow {
             moveWindow(item, toVisualIndex: index)
             return
@@ -977,22 +964,6 @@ final class DockModel {
         onActivationIntent?()
         guard let app = runningApp(for: item) else { return }
         if app.isHidden { app.unhide() } else { app.hide() }
-    }
-
-    func isInMediumApps(_ item: DockItem) -> Bool {
-        guard case .app(let ref) = item.kind else { return false }
-        return persistence.containsInMediumApps(ref.url)
-    }
-
-    func toggleMediumApps(_ item: DockItem) {
-        guard case .app(let ref) = item.kind else { return }
-        if persistence.containsInMediumApps(ref.url) {
-            persistence.removeFromMediumApps(ref.url)
-        } else {
-            try? persistence.addToMediumApps(ref.url)
-        }
-        IconService.shared.invalidateStamp(for: persistence.mediumAppsURL)
-        rebuild()
     }
 
     /// Brings one app forward and hides every other one.

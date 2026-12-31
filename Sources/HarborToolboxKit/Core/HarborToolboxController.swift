@@ -41,7 +41,13 @@ public final class HarborToolboxController: ObservableObject {
     @Published var selectedID: String?
     @Published private(set) var snapshots: [String: ToolProcessSnapshot] = [:]
     @Published public var query = ""
-    @Published var runningOnly = false
+    @Published public var runningOnly = false
+    @Published public var isEditingWall = false {
+        didSet { if !isEditingWall { activeTileDragID = nil } }
+    }
+    @Published public var isShowingCatalog = false
+    @Published private(set) var activeTileDragID: String?
+    public var isDraggingTile: Bool { activeTileDragID != nil }
     @Published var message: String?
     @Published var editing: CLIToolManifest?
     @Published private(set) var syncingPath = false
@@ -52,7 +58,7 @@ public final class HarborToolboxController: ObservableObject {
     public var onPinChanged: ((Bool) -> Void)?
     public var onIndicatorChanged: ((ToolboxIndicator) -> Void)? { didSet { onIndicatorChanged?(lastIndicator) } }
     public var isPinned: Bool { pin }
-    public var isPresentingModal: Bool { modalCount > 0 }
+    public var isPresentingModal: Bool { modalCount > 0 || isShowingCatalog || isDraggingTile }
 
     public convenience init(root: URL) { self.init(host: ToolboxHostContext(root: root)) }
 
@@ -126,6 +132,9 @@ public final class HarborToolboxController: ObservableObject {
         else {
             refreshTimer?.invalidate(); refreshTimer = nil
             endTrial()
+            isEditingWall = false
+            isShowingCatalog = false
+            activeTileDragID = nil
             setPinned(false)
             // Release large log strings while retaining aggregate status.
             snapshots = snapshots.mapValues { value in
@@ -339,6 +348,39 @@ public final class HarborToolboxController: ObservableObject {
         }
         catch { message = error.localizedDescription }
     }
+    public func presentNewCLITool() { edit(CLIToolManifest()) }
+
+    func beginTileDrag(_ id: String) -> Bool {
+        guard isEditingWall, isPinned(id), activeTileDragID == nil else { return false }
+        activeTileDragID = id
+        return true
+    }
+
+    func endTileDrag(_ id: String) {
+        if activeTileDragID == id { activeTileDragID = nil }
+    }
+
+    func dropTile(_ source: String, onto target: String) -> Bool {
+        guard isEditingWall, activeTileDragID == source, source != target,
+              isPinned(source), isPinned(target) else { return false }
+        moveBuiltin(source, to: target)
+        return true
+    }
+
+    /// Dismisses transient toolbox UI one layer at a time (catalog overlay -> wall edit mode).
+    @discardableResult
+    public func dismissTransientState() -> Bool {
+        if isShowingCatalog {
+            isShowingCatalog = false
+            return true
+        }
+        if isEditingWall {
+            isEditingWall = false
+            return true
+        }
+        return false
+    }
+
     func edit(_ tool: CLIToolManifest) { modalCount += 1; editing = tool }
     func endEditing() {
         endTrial()
@@ -422,6 +464,38 @@ public final class HarborToolboxController: ObservableObject {
         saveSettings()
     }
 
+    func tileSize(for tool: ToolboxToolDefinition) -> ToolboxTileSize {
+        if let stored = settings.nativeTileSizes[tool.id], tool.allowedTileSizes.contains(stored) {
+            return stored
+        }
+        return tool.defaultTileSize
+    }
+
+    func setTileSize(_ size: ToolboxTileSize, for id: String) {
+        guard let tool = nativeCatalog.definition(id), tool.allowedTileSizes.contains(size) else { return }
+        settings.nativeTileSizes[id] = size
+        saveSettings()
+    }
+
+    func cycleTileSize(for id: String) {
+        guard let tool = nativeCatalog.definition(id), !tool.allowedTileSizes.isEmpty else { return }
+        let current = tileSize(for: tool)
+        let index = tool.allowedTileSizes.firstIndex(of: current) ?? 0
+        let next = tool.allowedTileSizes[(index + 1) % tool.allowedTileSizes.count]
+        setTileSize(next, for: id)
+    }
+
+    func quickPresets(for tool: ToolboxToolDefinition) -> [ToolboxQuickPreset] {
+        tool.quickPresets(nativeContext(for: tool.id))
+    }
+
+    public func resetWallLayout() {
+        settings.nativeOrder = []
+        settings.nativeTileSizes = [:]
+        settings.nativePinnedIDs = nil
+        saveSettings()
+    }
+
     func moveBuiltin(_ id: String, by delta: Int) {
         let ids = builtins.filter { pinnedIDs.contains($0.id) }.map(\.id)
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + delta) else { return }
@@ -451,7 +525,13 @@ public final class HarborToolboxController: ObservableObject {
         reloadTools()
     }
 
-    public func makePanelView() -> NSView { NSHostingView(rootView: ToolboxPanelView(controller: self)) }
+    public func makePanelView() -> NSView {
+        let view = NSHostingView(rootView: ToolboxPanelView(controller: self))
+        // The launcher owns the viewport. SwiftUI's content-driven size constraints must not
+        // influence the window geometry, especially while the toolbox page is hidden.
+        view.sizingOptions = []
+        return view
+    }
     public func makeSettingsView(shortcutEditor: ((String) -> AnyView)? = nil) -> some View {
         ToolboxSettingsView(controller: self, shortcutEditor: shortcutEditor)
     }

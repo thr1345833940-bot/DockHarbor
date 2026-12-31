@@ -34,7 +34,6 @@
 "Add Separator" = "新增分隔線";
 "Add apps from All Apps or use the desktop menu." = "從全部應用新增應用，或使用桌面選單。";
 "Add to Desktop" = "新增到桌面";
-"Add to Medium Apps" = "加入中頻應用";
 "All" = "全部";
 "All Apps" = "所有應用";
 "All Displays" = "所有顯示器";
@@ -228,7 +227,6 @@
 "Material" = "材質";
 "Maximised windows stop short of the bar." = "視窗最大化時會避開欄。";
 "Medical" = "醫療";
-"Medium Apps" = "中頻應用";
 "Menu" = "選單";
 "Menu-bar apps have no Dock cell of their own, so a window one of them opens — its settings, usually — can only be got back to by finding it on screen. This gives such an app a cell for as long as the window is open, and takes it away again when the window closes. DockHarbor's own settings window is included. Only ordinary windows count: menu-bar icons, popovers and panels that float above your work do not, so an app that is merely running stays hidden." = "選單欄應用在 Dock 中沒有自己的位置，因此它開啟的視窗（通常是設定視窗）只能透過在螢幕上尋找來切回。啟用此選項後，這類應用會在視窗開啟期間顯示在欄中，視窗關閉後隨即移除。DockHarbor 自己的設定視窗也包括在內。這裡只統計普通視窗；選單欄圖示、彈出視窗和浮動面板不計入，因此僅在後臺執行的應用仍會隱藏。";
 "Metrics" = "統計資料";
@@ -319,7 +317,6 @@
 "Remove Separator" = "移除分隔線";
 "Remove from Bar" = "從欄中移除";
 "Remove from Desktop" = "從桌面移除";
-"Remove from Medium Apps" = "從中頻應用中移除";
 "Rename" = "重新命名";
 "Rename Folder" = "重新命名資料夾";
 "Rename “%@”" = "重新命名“%@”";
@@ -682,3 +679,29 @@
 "Unpin panel" = "取消固定面板";
 "Power Options" = "電源選項";
 "Open Tool Configuration Folder" = "開啟工具設定資料夾";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ 釘選";
+"Add CLI Tool" = "新增 CLI 工具";
+"Add tool" = "新增工具";
+"CLI workbench" = "CLI 工作台";
+"Config folder" = "設定資料夾";
+"Done" = "完成";
+"Done Editing Layout" = "完成編輯版面";
+"Done editing layout" = "完成編輯版面";
+"Drag to reorder · Click corner to resize" = "拖曳排序 · 點一下右下角切換大小";
+"Edit Tile Layout" = "編輯動態磚版面";
+"Edit layout" = "編輯版面";
+"Key Lock" = "鍵盤鎖";
+"Manage Built-in Tools…" = "管理內建工具…";
+"Manage built-in tools" = "管理內建工具";
+"Native tools" = "內建工具牆";
+"No matching native tools" = "找不到符合的內建工具";
+"No running native tools" = "目前沒有執行中的內建工具";
+"Pinned" = "已釘選";
+"Reset toolbox layout" = "重置工具箱版面";
+"Scroll" = "捲動反轉";
+"Switch tile size" = "切換動態磚大小";
+"Tile size" = "動態磚大小";
+"Unpinned" = "未釘選";
+"Show All" = "全部顯示";

@@ -13,8 +13,6 @@ enum BarComposition {
         var tasks: [DockItem] = []
         /// Pinned folders and files, which sit after the apps and before the Trash.
         var trailing: [DockItem] = []
-        /// The occasional-use stack follows apps, separated from them by its own divider.
-        var mediumApps: [DockItem] = []
     }
 
     /// Sorts the resolved pinned items into groups.
@@ -35,8 +33,6 @@ enum BarComposition {
                 }
             case .separator:
                 if groupsPins { groups.pins.append(item) } else { groups.tasks.append(item) }
-            case .folder where item.isMediumAppsFolder:
-                groups.mediumApps.append(pin(item))
             case .folder, .file:
                 if groupsPins { groups.pins.append(pin(item)) } else { groups.trailing.append(item) }
             case .volume, .trash, .appsMenu, .window, .clock, .overflow:
@@ -57,12 +53,6 @@ enum BarComposition {
             result.append(DockItem(kind: .separator(DockItem.pinDividerToken)))
         }
         result.append(contentsOf: groups.tasks)
-        if !groups.mediumApps.isEmpty {
-            if !groups.pins.isEmpty || !groups.tasks.isEmpty {
-                result.append(DockItem(kind: .separator(DockItem.mediumAppsDividerToken)))
-            }
-            result.append(contentsOf: groups.mediumApps)
-        }
         result.append(contentsOf: groups.trailing)
         result.append(contentsOf: trailing)
         return result
@@ -117,11 +107,6 @@ enum BarComposition {
         // it. On a display where none of them landed it is a line at the end of the pins.
         if let divider = kept.firstIndex(where: \.isPinDivider),
            !kept[(divider + 1)...].contains(where: \.isTask) {
-            kept.remove(at: divider)
-        }
-        // The divider before Medium Apps earns its place only while pins or tasks precede it.
-        if let divider = kept.firstIndex(where: \.isMediumAppsDivider),
-           !kept[..<divider].contains(where: { $0.isPinLauncher || $0.isTask }) {
             kept.remove(at: divider)
         }
         return kept

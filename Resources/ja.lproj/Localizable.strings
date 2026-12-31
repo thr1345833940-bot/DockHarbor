@@ -34,7 +34,6 @@
 "Add Separator" = "区切りを追加";
 "Add apps from All Apps or use the desktop menu." = "「すべてのアプリ」またはデスクトップメニューからアプリを追加します。";
 "Add to Desktop" = "デスクトップに追加";
-"Add to Medium Apps" = "時々使うアプリに追加";
 "All" = "すべて";
 "All Apps" = "すべてのアプリ";
 "All Displays" = "すべてのディスプレイ";
@@ -228,7 +227,6 @@
 "Material" = "マテリアル";
 "Maximised windows stop short of the bar." = "最大化したウィンドウはバーの手前まで広がります。";
 "Medical" = "医療";
-"Medium Apps" = "時々使うアプリ";
 "Menu" = "メニュー";
 "Menu-bar apps have no Dock cell of their own, so a window one of them opens — its settings, usually — can only be got back to by finding it on screen. This gives such an app a cell for as long as the window is open, and takes it away again when the window closes. DockHarbor's own settings window is included. Only ordinary windows count: menu-bar icons, popovers and panels that float above your work do not, so an app that is merely running stays hidden." = "メニューバーアプリには通常Dock項目がありません。この設定では固有の通常ウィンドウが開いている間だけバーに表示され、閉じると消えます。DockHarborの設定も対象です。メニューバーアイコン、ポップオーバー、浮動パネルは含まれません。";
 "Metrics" = "使用状況";
@@ -319,7 +317,6 @@
 "Remove Separator" = "区切りを削除";
 "Remove from Bar" = "バーから削除";
 "Remove from Desktop" = "デスクトップから削除";
-"Remove from Medium Apps" = "時々使うアプリから削除";
 "Rename" = "名前を変更";
 "Rename Folder" = "フォルダ名を変更";
 "Rename “%@”" = "「%@」の名前を変更";
@@ -682,3 +679,29 @@
 "Unpin panel" = "パネルの固定を解除";
 "Power Options" = "電源オプション";
 "Open Tool Configuration Folder" = "ツール設定フォルダを開く";
+
+/* Toolbox Bento Layout */
+"+ Pin" = "+ ピン留め";
+"Add CLI Tool" = "CLIツールを追加";
+"Add tool" = "ツールを追加";
+"CLI workbench" = "CLIワークベンチ";
+"Config folder" = "設定フォルダ";
+"Done" = "完了";
+"Done Editing Layout" = "レイアウト編集を終了";
+"Done editing layout" = "レイアウト編集を終了";
+"Drag to reorder · Click corner to resize" = "ドラッグで並べ替え・右下クリックでサイズ変更";
+"Edit Tile Layout" = "タイルレイアウトを編集";
+"Edit layout" = "レイアウトを編集";
+"Key Lock" = "キーロック";
+"Manage Built-in Tools…" = "内蔵ツールを管理…";
+"Manage built-in tools" = "内蔵ツールを管理";
+"Native tools" = "内蔵ツール";
+"No matching native tools" = "一致する内蔵ツールがありません";
+"No running native tools" = "実行中の内蔵ツールはありません";
+"Pinned" = "ピン留め済み";
+"Reset toolbox layout" = "ツールボックスのレイアウトをリセット";
+"Scroll" = "スクロール";
+"Switch tile size" = "タイルサイズを切り替え";
+"Tile size" = "タイルサイズ";
+"Unpinned" = "未ピン留め";
+"Show All" = "すべて表示";

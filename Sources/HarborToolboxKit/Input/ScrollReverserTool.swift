@@ -54,8 +54,10 @@ final class ScrollReverserTool: ToolboxTool {
 
     static var definition: ToolboxToolDefinition {
         ToolboxToolDefinition(
-            id: "scroll", title: String(localized: "Reverse mouse scrolling"), symbol: "computermouse",
+            id: "scroll", title: String(localized: "Reverse mouse scrolling"),
+            shortTitle: String(localized: "Scroll"), symbol: "computermouse",
             category: .input, interaction: .toggle, defaultPinned: true,
+            defaultTileSize: .wide, allowedTileSizes: [.compact, .wide],
             keywords: ["mouse", "scroll", "wheel", "reverse", "鼠标", "滑鼠", "滚轮", "滾輪"],
             reportsActivity: false,
             shouldRestore: { $0.bool("enabled") },

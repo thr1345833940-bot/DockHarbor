@@ -151,20 +151,15 @@ extension LauncherGridView {
                 card.wantsLayer = true
                 card.layer?.cornerRadius = 18
                 card.layer?.masksToBounds = true
-                card.layer?.borderWidth = 1
                 shadowHost.addSubview(card)
-
-                let tintOverlay = NSView(frame: card.bounds)
-                tintOverlay.wantsLayer = true
-                card.addSubview(tintOverlay)
-
-                effectiveAppearance.performAsCurrentDrawingAppearance {
-                    card.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.16).cgColor
-                    tintOverlay.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.55).cgColor
-                }
 
                 let popupContent = LauncherFlippedView(frame: card.bounds)
                 card.addSubview(popupContent)
+
+                let borderOverlay = LauncherPanelBorderView(cornerRadius: 18)
+                borderOverlay.frame = card.bounds
+                borderOverlay.autoresizingMask = [.width, .height]
+                card.addSubview(borderOverlay)
 
                 // Embedded header: clickable folder title (triggers rename) + lightweight close button.
                 let titleButton = LauncherActionButton(frame: NSRect(
