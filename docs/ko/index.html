@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>DockHarbor — 오픈 소스 macOS Dock 대체 앱</title>
-  <meta name="description" content="제목이 보이는 윈도우 전환, 자동 정리 런처 데스크탑, 물리 및 Splits 가상 디스플레이별 개별 설정, 멀티 디스플레이 윈도우 겹침 방지를 제공하는 네이티브 macOS Dock 대체 앱입니다.">
+  <title>DockHarbor — macOS용 네이티브 Dock, 앱 실행기 및 도구 상자</title>
+  <meta name="description" content="제목이 보이는 윈도우 전환, 2D 프로스트 폴더 런처 데스크탑, Bento 툴박스 및 로컬 CLI 러너, 물리 및 Splits 가상 화면별 개별 설정을 제공하는 네이티브 macOS 15+ Dock 대체 앱입니다.">
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="../assets/style.css">
   <link rel="alternate" hreflang="en" href="../index.html">
@@ -17,8 +17,8 @@
 <body>
   <main class="wrap">
     <header>
-      <a class="brand" href="../ko/index.html"><img src="../assets/icon.png" alt="">DockHarbor</a>
-      <nav aria-label="Languages">
+      <a class="brand" href="../ko/index.html"><img src="../assets/icon.png" alt="">DockHarbor <span class="version-pill">v0.1.0</span></a>
+      <nav aria-label="언어 선택">
         <a href="../index.html" lang="en">English</a>
         <a href="../zh-Hans/index.html" lang="zh-Hans">简体中文</a>
         <a href="../zh-Hant/index.html" lang="zh-Hant">繁體中文</a>
@@ -29,77 +29,101 @@
     </header>
 
     <div class="hero">
-      <div>
-        <div class="eyebrow">오픈 소스 macOS Dock 대체 앱</div>
-        <h1>Mac에서의 작업을 더 깔끔하게.</h1>
-        <p class="lead">자주 쓰는 앱은 바로 열고, 열린 윈도우는 제목으로 즉시 전환하며, 모든 설치 앱을 맞춤 런처에 정리하세요. 물리 모니터와 Splits 가상 화면도 각각 독립적으로 설정할 수 있습니다.</p>
-        <div class="buttons">
-          <a class="button primary" href="#features">기능 보기</a>
-          <a class="button" href="#build">소스에서 빌드</a>
-          <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
-        </div>
-        <p class="status">macOS 15 이상 · Swift 6 · MIT · 6개 언어</p>
+      <div class="eyebrow">오픈 소스 macOS Dock 대체 앱</div>
+      <h1>Dock, 런처, 툴박스를 네이티브로 하나로.</h1>
+      <p class="lead">제목으로 열린 윈도우를 즉시 전환하고, 2D 그리드와 프로스트 폴더로 모든 설치 앱을 정리하세요. 제어 센터 스타일의 툴박스와 로컬 CLI 러너를 내장했으며, 물리 모니터와 Splits 가상 화면도 각각 설정할 수 있습니다.</p>
+      <div class="buttons">
+        <a class="button primary" href="#demo">스크린샷 보기</a>
+        <a class="button" href="#build">소스에서 빌드</a>
+        <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
       </div>
+      <div class="spec-strip">
+        <span>macOS 15 이상</span>
+        <span>Swift 6 · AppKit &amp; SwiftUI</span>
+        <span>MIT 라이선스</span>
+        <span>6개 언어</span>
+        <span>원격 분석 없음</span>
+      </div>
+    </div>
 
-      <div>
-        <div class="preview" role="img" aria-label="DockHarbor 런처와 작업 표시줄 배치 예시">
-          <div class="window">
-            <div class="window-top"><span class="tab-on">데스크탑</span><span>모든 앱</span></div>
-            <div class="grid">
-              <div class="tile large"><span class="mini">⌁</span><span class="mini">▧</span><span class="mini">✦</span><span class="mini">···</span></div>
-              <div class="tile blue">◉</div>
-              <div class="tile green">✳</div>
-              <div class="tile orange">▤</div>
-              <div class="tile">⌘</div>
-              <div class="tile blue">◈</div>
-              <div class="tile">▥</div>
-              <div class="tile orange">◫</div>
-              <div class="tile green">✓</div>
-            </div>
-            <div class="search">⌕ &nbsp; 앱 검색</div>
-          </div>
-          <div class="dock">
-            <img src="../assets/icon.png" alt="">
-            <span class="pinned">◉</span>
-            <span class="pinned">▤</span>
-            <span class="divider"></span>
-            <span class="task active">▣ &nbsp; Finder</span>
-            <span class="task">◉ &nbsp; Safari</span>
-            <span class="task">⌘ &nbsp; Terminal</span>
-            <span class="divider"></span>
-            <span class="more">⌃</span>
-          </div>
+    <div class="stage-section" id="demo">
+      <div class="gallery" data-dh-demo role="region" aria-label="DockHarbor 스크린샷">
+        <div class="shot-tabs" aria-label="화면 선택">
+          <a id="view-0" href="#shot-0">앱 실행기</a>
+          <a id="view-1" href="#shot-1">모든 앱</a>
+          <a id="view-2" href="#shot-2">도구 상자</a>
+          <a id="view-3" href="#shot-3">가려진 앱</a>
         </div>
-        <div class="caption">동적 폴더가 있는 런처 데스크탑, 제목 표시 윈도우 막대, 끝부분 ‘가려진 앱’ 메뉴</div>
+        <figure id="shot-0" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-desktop.webp" aria-label="스크린샷 확대 · 앱 실행기" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-desktop.webp" width="1568" height="1364" alt="개발 도구 폴더와 미디어 폴더, 크게 표시된 사진 앱 아이콘이 있는 실행기" fetchpriority="high" decoding="async">
+          </a>
+          <figcaption>다양한 크기의 폴더로 앱을 정리하고, 자주 쓰는 앱의 아이콘은 크게 표시하세요.</figcaption>
+        </figure>
+        <figure id="shot-1" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-all-apps.webp" aria-label="스크린샷 확대 · 모든 앱" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-all-apps.webp" width="1568" height="1364" alt="모든 앱 검색창과 최근 설치한 앱, 도서 및 개발 도구 목록" loading="lazy" decoding="async">
+          </a>
+          <figcaption>이름으로 검색하거나 카테고리별로 둘러보세요. 최근 설치한 앱은 맨 위에 표시됩니다.</figcaption>
+        </figure>
+        <figure id="shot-2" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-toolbox.webp" aria-label="스크린샷 확대 · 도구 상자" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-toolbox.webp" width="1568" height="1364" alt="타일 크기 메뉴, 전체 및 실행 중 필터와 로컬 CLI 도구" loading="lazy" decoding="async">
+          </a>
+          <figcaption>타일 크기는 1×1, 2×1, 2×2 중에서 선택하세요. ‘실행 중’을 누르면 실행 중인 도구만 보입니다.</figcaption>
+        </figure>
+        <figure id="shot-3" class="shot shot-wide">
+          <a class="shot-link" href="../assets/screenshots/bar-and-hidden-drawer.webp" aria-label="스크린샷 확대 · 가려진 앱" aria-haspopup="dialog">
+            <img src="../assets/screenshots/bar-and-hidden-drawer.webp" width="1556" height="376" alt="하단 막대 오른쪽에 가려진 앱 서랍이 열린 모습" loading="lazy" decoding="async">
+          </a>
+          <figcaption>⌘H로 가린 앱은 하단 막대 오른쪽의 서랍에서 다시 표시할 수 있습니다.</figcaption>
+        </figure>
+        <dialog class="viewer" aria-labelledby="viewer-title">
+          <div class="viewer-controls">
+            <strong id="viewer-title"></strong>
+            <button type="button" data-size data-fit="창에 맞추기">원본 크기</button>
+            <button type="button" data-close autofocus>닫기</button>
+          </div>
+          <div class="viewer-scroll" tabindex="0"><img alt=""></div>
+        </dialog>
       </div>
     </div>
 
     <section id="features">
-      <h2>실제 멀티 윈도우 작업에 맞춘 기능</h2>
+      <div class="section-head">
+        <h2>멀티 윈도우 Mac 작업을 위한 세심한 설계</h2>
+        <p class="section-sub">macOS 15 네이티브 질감과 빠른 AppKit 반응 속도, 안전한 복구 구조를 결합했습니다.</p>
+      </div>
       <div class="cards">
         <article class="card">
-          <h3>고정 앱·윈도우·가려진 앱 정리</h3>
-          <p>고정 바로가기와 제목이 표시되는 실행 윈도우를 분리합니다. ⌘H로 가린 실행 앱은 막대 끝의 아이콘 그리드에서 열 수 있습니다.</p>
+          <span class="card-kicker">작업 표시줄</span>
+          <h3>제목 표시 윈도우 및 가려진 앱 서랍</h3>
+          <p>고정 바로가기와 제목이 보이는 윈도우를 분리하고 호버 미리보기, 스크롤 전환, 자동 그룹화를 지원합니다. ⌘H로 가린 앱은 끝부분 2×2 아이콘 그리드로 모이며 휴지통과 드래그하여 위치를 바꿀 수 있습니다.</p>
         </article>
         <article class="card">
-          <h3>자동 수집 런처 데스크탑</h3>
-          <p>설치된 앱을 기존 폴더와 순서를 유지하면서 자동으로 추가합니다. 1×1 / 2×2 / 3×2 폴더 직접 실행, 삽입선 표시가 있는 부드러운 드래그 정렬, 이름·초성 검색, 앱 삭제 없는 폴더 해제를 지원합니다.</p>
+          <span class="card-kicker">런처</span>
+          <h3>2D 런처 데스크탑 및 프로스트 폴더</h3>
+          <p>설치된 앱이 기존 배치를 깨뜨리지 않고 자동 추가됩니다. 2D 자유 좌표, 1×1 / 2×1 / 2×2 폴더 및 제자리 팝업 확장, 2×2 대형 앱 아이콘, 3단계 밀도, 실행 취소가 가능한 자동 정렬을 지원합니다.</p>
         </article>
         <article class="card">
-          <h3>디스플레이별·Splits 가상 화면 설정</h3>
-          <p>물리 모니터와 Splits 가상 디스플레이마다 표시 여부, 위치, 너비, 크기, 레이블 스타일, 자동 가리기, 화면별 윈도우 필터링을 독립 설정할 수 있으며 재연결이나 분할 전환 시 자동 복원됩니다.</p>
+          <span class="card-kicker">HarborToolboxKit</span>
+          <h3>Bento 툴박스 및 로컬 CLI 러너</h3>
+          <p>키보드 청소 잠금 및 휠 스크롤 반전을 제어 센터 스타일의 1×1 / 2×1 / 2×2 카드로 조작하고, oneshot / service / PTY 로컬 CLI 도구와 실시간 로그를 함께 관리합니다.</p>
         </article>
         <article class="card">
-          <h3>전 디스플레이 윈도우 겹침 방지</h3>
-          <p>모든 물리 화면과 Splits 가상 화면에서 일반 윈도우가 보이는 막대 아래로 침범하지 않도록 자동 조정합니다. 드래그 중, 전체 화면 및 두 화면에 걸친 윈도우는 방해하지 않습니다.</p>
+          <span class="card-kicker">멀티 디스플레이</span>
+          <h3>디스플레이별·Splits 및 겹침 방지</h3>
+          <p>물리 모니터와 Splits 가상 디스플레이마다 위치, 너비, 크기, 자동 가리기, 화면별 윈도우 필터링을 독립 설정하며, 백그라운드 손쉬운 사용 겹침 방지로 표준 윈도우 침범을 막습니다.</p>
         </article>
         <article class="card">
-          <h3>빠른 네이티브 반응과 키보드 제어</h3>
-          <p>네이티브 AppKit 및 SwiftUI로 제작되어 빠른 현재 공간 윈도우 전환, 스크롤 윈도우 순환, 호버 미리보기, 전체 키보드 탐색, 단축어 앱 연동과 선명한 Retina 렌더링을 제공합니다.</p>
+          <span class="card-kicker">유지 관리</span>
+          <h3>내장 앱 제거기 및 안전한 휴지통</h3>
+          <p><code>~/Library</code> 관련 잔여 파일을 보수적인 기본 선택으로 검토한 뒤 3단계 안전 휴지통 파이프라인으로 이동합니다(원래 위치로 되돌리기 및 Touch ID 인증 지원).</p>
         </article>
         <article class="card">
-          <h3>안전한 시스템 Dock 백업 및 복원</h3>
-          <p>시스템 Dock을 가릴 때 기존 설정을 자동 백업하고 앱 종료나 비정상 종료 복구 시 원래대로 되돌립니다. 언제든 CLI 복원 명령으로 즉시 복구할 수 있습니다.</p>
+          <span class="card-kicker">안전 복구</span>
+          <h3>시스템 Dock 자동 백업 및 즉시 복원</h3>
+          <p>시스템 Dock을 가릴 때 기존 설정을 자동 백업하고 종료나 비정상 종료 복구 시 되돌립니다. 언제든 <code>make restore-dock</code>으로 복구할 수 있습니다.</p>
         </article>
       </div>
     </section>
@@ -117,9 +141,9 @@ Scripts/build-app.sh release</code></pre>
         <h2>권한 및 개인정보 보호</h2>
         <p>원격 분석이나 추적은 전혀 없습니다. 모든 시스템 권한은 선택 사항이며 해당 기능을 사용할 때만 요청됩니다:</p>
         <ul class="perm-list">
-          <li><strong>손쉬운 사용</strong> — 윈도우 전환, 디스플레이별 필터링, 막대 겹침 방지 및 표준 Dock 배지 읽기.</li>
+          <li><strong>손쉬운 사용</strong> — 윈도우 전환, 디스플레이별 필터링, 막대 겹침 방지, 표준 배지 및 선택적 입력 도구.</li>
           <li><strong>화면 기록</strong> — 마우스를 올렸을 때 실시간 윈도우 미리보기 표시.</li>
-          <li><strong>자동화</strong> — Finder를 통한 휴지통 비우기 및 지원 미디어 플레이어 진행률 읽기.</li>
+          <li><strong>자동화</strong> — Finder 휴지통 비우기, 보호된 앱 제거 및 미디어 진행률 읽기.</li>
           <li><strong>전체 디스크 접근</strong> — 닫힌 앱의 최근 문서 목록과 정확한 휴지통 항목 수 표시.</li>
         </ul>
         <p>설정에서 시스템 Dock을 복원하거나 아래 명령을 실행하세요:</p>
@@ -139,12 +163,13 @@ Scripts/build-app.sh release</code></pre>
     </section>
 
     <footer>
-      <p>DockHarbor · MIT · DockHarbor 기여자</p>
+      <p>DockHarbor v0.1.0 · MIT · DockHarbor 기여자</p>
       <p>
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/LICENSE">MIT License</a> ·
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/NOTICE.md">NOTICE</a>
       </p>
     </footer>
   </main>
+  <script src="../assets/demo.js" defer></script>
 </body>
 </html>

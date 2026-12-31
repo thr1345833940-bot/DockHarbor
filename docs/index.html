@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>DockHarbor — An open-source macOS Dock replacement</title>
-  <meta name="description" content="A native macOS Dock replacement with titled running windows, a customizable launcher desktop, per-display settings for physical and Splits virtual screens, and cross-display window clearance.">
-  <link rel="icon" href="./assets/icon.png">
-  <link rel="stylesheet" href="./assets/style.css">
+  <title>DockHarbor — A native Dock, app launcher and toolbox for macOS</title>
+  <meta name="description" content="A native macOS 15+ Dock replacement with titled running windows, a 2D launcher desktop with frosted folders, an integrated Bento Toolbox &amp; CLI runner, per-display Splits profiles, and cross-display window clearance.">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/style.css">
   <link rel="alternate" hreflang="en" href="./index.html">
   <link rel="alternate" hreflang="zh-Hans" href="./zh-Hans/index.html">
   <link rel="alternate" hreflang="zh-Hant" href="./zh-Hant/index.html">
@@ -17,7 +17,7 @@
 <body>
   <main class="wrap">
     <header>
-      <a class="brand" href="./index.html"><img src="./assets/icon.png" alt="">DockHarbor</a>
+      <a class="brand" href="./index.html"><img src="assets/icon.png" alt="">DockHarbor <span class="version-pill">v0.1.0</span></a>
       <nav aria-label="Languages">
         <a href="./index.html" lang="en" aria-current="page">English</a>
         <a href="./zh-Hans/index.html" lang="zh-Hans">简体中文</a>
@@ -29,77 +29,101 @@
     </header>
 
     <div class="hero">
-      <div>
-        <div class="eyebrow">Open-source macOS Dock replacement</div>
-        <h1>A calmer way to work on your Mac.</h1>
-        <p class="lead">Keep pinned apps close, switch running windows by title, organize every installed app in a customizable launcher, and tailor each physical or Splits virtual screen independently.</p>
-        <div class="buttons">
-          <a class="button primary" href="#features">Explore features</a>
-          <a class="button" href="#build">Build from source</a>
-          <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
-        </div>
-        <p class="status">macOS 15+ · Swift 6 · MIT · 6 languages</p>
+      <div class="eyebrow">Open-source macOS Dock replacement</div>
+      <h1>Your Dock, Launcher, and Toolbox — unified for macOS.</h1>
+      <p class="lead">Switch running windows by title, organize every installed app on a 2D frosted launcher desktop, run native toggles and local CLI tools in one place, and tailor every physical or Splits virtual screen independently.</p>
+      <div class="buttons">
+        <a class="button primary" href="#demo">View screenshots</a>
+        <a class="button" href="#build">Build from Source</a>
+        <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
       </div>
+      <div class="spec-strip">
+        <span>macOS 15+</span>
+        <span>Swift 6 · AppKit &amp; SwiftUI</span>
+        <span>MIT License</span>
+        <span>6 Languages</span>
+        <span>Zero Telemetry</span>
+      </div>
+    </div>
 
-      <div>
-        <div class="preview" role="img" aria-label="Illustration of the DockHarbor launcher and taskbar layout">
-          <div class="window">
-            <div class="window-top"><span class="tab-on">Desktop</span><span>All Apps</span></div>
-            <div class="grid">
-              <div class="tile large"><span class="mini">⌁</span><span class="mini">▧</span><span class="mini">✦</span><span class="mini">···</span></div>
-              <div class="tile blue">◉</div>
-              <div class="tile green">✳</div>
-              <div class="tile orange">▤</div>
-              <div class="tile">⌘</div>
-              <div class="tile blue">◈</div>
-              <div class="tile">▥</div>
-              <div class="tile orange">◫</div>
-              <div class="tile green">✓</div>
-            </div>
-            <div class="search">⌕ &nbsp; Search apps</div>
-          </div>
-          <div class="dock">
-            <img src="./assets/icon.png" alt="">
-            <span class="pinned">◉</span>
-            <span class="pinned">▤</span>
-            <span class="divider"></span>
-            <span class="task active">▣ &nbsp; Finder</span>
-            <span class="task">◉ &nbsp; Safari</span>
-            <span class="task">⌘ &nbsp; Terminal</span>
-            <span class="divider"></span>
-            <span class="more">⌃</span>
-          </div>
+    <div class="stage-section" id="demo">
+      <div class="gallery" data-dh-demo role="region" aria-label="DockHarbor screenshots">
+        <div class="shot-tabs" aria-label="Choose a view">
+          <a id="view-0" href="#shot-0">Launcher Desktop</a>
+          <a id="view-1" href="#shot-1">All Apps</a>
+          <a id="view-2" href="#shot-2">Toolbox</a>
+          <a id="view-3" href="#shot-3">Hidden Apps</a>
         </div>
-        <div class="caption">Launcher desktop with dynamic folders, titled windows, and trailing Hidden Apps menu</div>
+        <figure id="shot-0" class="shot">
+          <a class="shot-link" href="assets/screenshots/launcher-desktop.webp" aria-label="Enlarge screenshot · Launcher Desktop" aria-haspopup="dialog">
+            <img src="assets/screenshots/launcher-desktop.webp" width="1568" height="1364" alt="Launcher Desktop with the Developer and Media folders and an enlarged Photos icon" fetchpriority="high" decoding="async">
+          </a>
+          <figcaption>Group apps in folders of different sizes and give your most-used apps larger icons.</figcaption>
+        </figure>
+        <figure id="shot-1" class="shot">
+          <a class="shot-link" href="assets/screenshots/launcher-all-apps.webp" aria-label="Enlarge screenshot · All Apps" aria-haspopup="dialog">
+            <img src="assets/screenshots/launcher-all-apps.webp" width="1568" height="1364" alt="All Apps search field and groups for recently installed apps, books and developer tools" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Search by name, browse by category or jump straight to recently installed apps.</figcaption>
+        </figure>
+        <figure id="shot-2" class="shot">
+          <a class="shot-link" href="assets/screenshots/launcher-toolbox.webp" aria-label="Enlarge screenshot · Toolbox" aria-haspopup="dialog">
+            <img src="assets/screenshots/launcher-toolbox.webp" width="1568" height="1364" alt="Toolbox with the tile size menu, All and Running filters, and local CLI tools" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Choose 1×1, 2×1 or 2×2 tiles, then switch to Running to see active tools.</figcaption>
+        </figure>
+        <figure id="shot-3" class="shot shot-wide">
+          <a class="shot-link" href="assets/screenshots/bar-and-hidden-drawer.webp" aria-label="Enlarge screenshot · Hidden Apps" aria-haspopup="dialog">
+            <img src="assets/screenshots/bar-and-hidden-drawer.webp" width="1556" height="376" alt="DockHarbor bar with the Hidden Apps drawer open on the right" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Press ⌘H to move an app out of the way. Bring it back from the drawer at the end of the bar.</figcaption>
+        </figure>
+        <dialog class="viewer" aria-labelledby="viewer-title">
+          <div class="viewer-controls">
+            <strong id="viewer-title"></strong>
+            <button type="button" data-size data-fit="Fit to window">Actual size</button>
+            <button type="button" data-close autofocus>Close</button>
+          </div>
+          <div class="viewer-scroll" tabindex="0"><img alt=""></div>
+        </dialog>
       </div>
     </div>
 
     <section id="features">
-      <h2>Built for real daily workflows</h2>
+      <div class="section-head">
+        <h2>Built for calm, multi-window Mac workflows</h2>
+        <p class="section-sub">Every detail follows native macOS 15 materials, low-latency AppKit interaction, and non-destructive safety boundaries.</p>
+      </div>
       <div class="cards">
         <article class="card">
-          <h3>Shortcuts, windows &amp; hidden apps</h3>
-          <p>Pinned launchers stay separate from titled running windows. Hidden running apps (⌘H) stay accessible in the trailing Hidden Apps icon-grid drawer.</p>
+          <span class="card-kicker">Taskbar</span>
+          <h3>Titled Windows &amp; Hidden Apps Drawer</h3>
+          <p>Separate pinned shortcuts from titled running windows with a crisp three-tier focus hierarchy, hover previews, scroll-to-cycle, and automatic grouping when space is tight. Hidden apps (⌘H) collect into a trailing 2×2 frosted icon-grid drawer that can swap positions with the Trash.</p>
         </article>
         <article class="card">
-          <h3>Automatic launcher desktop</h3>
-          <p>Installed apps appear on the launcher desktop automatically without disturbing your folders or order. Group into 1×1, 2×2, or 3×2 folders, reorder with live insertion lines, search by name or initials, and delete folders without uninstalling apps.</p>
+          <span class="card-kicker">Launcher</span>
+          <h3>2D Launcher Desktop &amp; Frosted Folders</h3>
+          <p>Installed apps appear automatically without disturbing your layout. Organize with explicit 2D coordinates, 1×1 / 2×1 / 2×2 frosted folders with in-place popup expansion, optional 2×2 large app icons, 3 grid density tiers, Pinyin &amp; initials search, and one-click auto-arrange with Undo.</p>
         </article>
         <article class="card">
-          <h3>Per-display &amp; Splits support</h3>
-          <p>Configure every physical monitor and Splits virtual screen independently — toggle visibility, edge, width, scale, label style, auto-hide, or per-display window filtering. Each screen restores its own profile on reconnect or split.</p>
+          <span class="card-kicker">HarborToolboxKit</span>
+          <h3>Bento Toolbox &amp; Local CLI Runner</h3>
+          <p>Access Control Center-style native toggles (Keyboard Cleaning Lock and Discrete Scroll Reversal) in a mixed 1×1 / 2×1 / 2×2 Bento grid alongside a local CLI runner for oneshot, service, and PTY tools with hot-reloaded JSON manifests and in-memory ring logs.</p>
         </article>
         <article class="card">
-          <h3>Cross-display window clearance</h3>
-          <p>Automatically keeps standard windows from sliding underneath visible bars across all physical and virtual displays, while respecting active drags, full-screen spaces, and windows intentionally spanning two screens.</p>
+          <span class="card-kicker">Multi-Display</span>
+          <h3>Per-Display, Splits &amp; Window Clearance</h3>
+          <p>Configure physical monitors and Splits virtual screens independently—edge, width, scale, label style, auto-hide, and per-display window filtering. Background Accessibility clearance keeps standard windows from sliding under visible bars across all screens.</p>
         </article>
         <article class="card">
-          <h3>Fast native interaction</h3>
-          <p>Written in native AppKit and SwiftUI with fast active-space window switching, scroll-to-cycle windows, live hover previews, full keyboard navigation, Shortcuts / App Intents, and Retina-sharp rendering.</p>
+          <span class="card-kicker">Maintenance</span>
+          <h3>Built-In App Uninstaller &amp; Safe Trash</h3>
+          <p>Inspect related <code>~/Library</code> leftovers with conservative defaults before moving apps to Trash via a three-tier safe recycle pipeline (preserving Put Back and Touch ID / admin authorization for App Store apps).</p>
         </article>
         <article class="card">
-          <h3>Safe Dock backup &amp; recovery</h3>
-          <p>When you hide the system Dock, your original preferences are backed up and restored on quit or after a crash. A standalone CLI rescue command can always put the system Dock back.</p>
+          <span class="card-kicker">Safety</span>
+          <h3>Safe Dock Backup &amp; Instant Recovery</h3>
+          <p>Hiding the system Dock automatically backs up your original preferences and restores them on quit or crash recovery. A standalone <code>make restore-dock</code> CLI command can always bring the system Dock back.</p>
         </article>
       </div>
     </section>
@@ -117,9 +141,9 @@ Scripts/build-app.sh release</code></pre>
         <h2>Permissions &amp; privacy</h2>
         <p>Zero telemetry. Every macOS permission is optional and requested only for the features that need it:</p>
         <ul class="perm-list">
-          <li><strong>Accessibility</strong> — window switching, per-display filtering, window clearance, and standard Dock badges.</li>
+          <li><strong>Accessibility</strong> — window switching, per-display filtering, window clearance, standard badges, and optional Toolbox input tools.</li>
           <li><strong>Screen Recording</strong> — live window thumbnails on hover.</li>
-          <li><strong>Automation</strong> — emptying the Trash via Finder and reading supported media players.</li>
+          <li><strong>Automation</strong> — emptying the Trash via Finder, uninstalling protected apps, and reading media progress.</li>
           <li><strong>Full Disk Access</strong> — recent documents for closed apps and exact Trash counts.</li>
         </ul>
         <p>Restore the system Dock from Settings or run:</p>
@@ -139,12 +163,13 @@ Scripts/build-app.sh release</code></pre>
     </section>
 
     <footer>
-      <p>DockHarbor · MIT · DockHarbor contributors</p>
+      <p>DockHarbor v0.1.0 · MIT · DockHarbor contributors</p>
       <p>
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/LICENSE">MIT License</a> ·
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/NOTICE.md">NOTICE</a>
       </p>
     </footer>
   </main>
+  <script src="assets/demo.js" defer></script>
 </body>
 </html>

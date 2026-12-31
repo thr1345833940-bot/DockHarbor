@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>DockHarbor — 開源 macOS Dock 替代工具</title>
-  <meta name="description" content="原生 macOS Dock 替代工具：帶標題的視窗切換、自動收錄 App 的啟動面板桌面、實體顯示器與 Splits 虛擬螢幕獨立設定，以及跨螢幕視窗避讓。">
+  <title>DockHarbor — macOS 原生 Dock、應用程式啟動器與工具箱</title>
+  <meta name="description" content="原生 macOS 15+ Dock 替代工具：帶標題的視窗切換、2D 霧面資料夾啟動桌面、內建 Bento 工具箱與本機 CLI 工作台、實體螢幕與 Splits 虛擬螢幕獨立設定，以及跨螢幕視窗避讓。">
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="../assets/style.css">
   <link rel="alternate" hreflang="en" href="../index.html">
@@ -17,8 +17,8 @@
 <body>
   <main class="wrap">
     <header>
-      <a class="brand" href="../zh-Hant/index.html"><img src="../assets/icon.png" alt="">DockHarbor</a>
-      <nav aria-label="Languages">
+      <a class="brand" href="../zh-Hant/index.html"><img src="../assets/icon.png" alt="">DockHarbor <span class="version-pill">v0.1.0</span></a>
+      <nav aria-label="選擇語言">
         <a href="../index.html" lang="en">English</a>
         <a href="../zh-Hans/index.html" lang="zh-Hans">简体中文</a>
         <a href="../zh-Hant/index.html" lang="zh-Hant" aria-current="page">繁體中文</a>
@@ -29,77 +29,101 @@
     </header>
 
     <div class="hero">
-      <div>
-        <div class="eyebrow">開源 macOS Dock 替代工具</div>
-        <h1>讓 Mac 上的工作井然有序。</h1>
-        <p class="lead">常用 App 隨手開啟，執行中的視窗依標題清楚呈現，所有已安裝 App 自動收錄到可自訂的啟動面板，並支援實體顯示器與 Splits 虛擬螢幕獨立設定。</p>
-        <div class="buttons">
-          <a class="button primary" href="#features">功能介紹</a>
-          <a class="button" href="#build">從原始碼建置</a>
-          <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub 原始碼</a>
-        </div>
-        <p class="status">macOS 15+ · Swift 6 · MIT · 六種語言</p>
+      <div class="eyebrow">開源 macOS Dock 替代工具</div>
+      <h1>Dock、啟動面板與工具箱，原生合一。</h1>
+      <p class="lead">依標題直達每個執行中視窗，在支援 2D 自由排列與霧面資料夾的啟動桌面整理所有 App，內建控制中心風格工具箱與本機 CLI 工作台，並為實體顯示器與 Splits 虛擬螢幕獨立自訂。</p>
+      <div class="buttons">
+        <a class="button primary" href="#demo">查看實機截圖</a>
+        <a class="button" href="#build">從原始碼建置</a>
+        <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub 原始碼</a>
       </div>
+      <div class="spec-strip">
+        <span>macOS 15+</span>
+        <span>Swift 6 · AppKit &amp; SwiftUI</span>
+        <span>MIT 授權</span>
+        <span>六種語言</span>
+        <span>零遙測追蹤</span>
+      </div>
+    </div>
 
-      <div>
-        <div class="preview" role="img" aria-label="DockHarbor 啟動面板與工作列配置示意">
-          <div class="window">
-            <div class="window-top"><span class="tab-on">桌面</span><span>所有應用</span></div>
-            <div class="grid">
-              <div class="tile large"><span class="mini">⌁</span><span class="mini">▧</span><span class="mini">✦</span><span class="mini">···</span></div>
-              <div class="tile blue">◉</div>
-              <div class="tile green">✳</div>
-              <div class="tile orange">▤</div>
-              <div class="tile">⌘</div>
-              <div class="tile blue">◈</div>
-              <div class="tile">▥</div>
-              <div class="tile orange">◫</div>
-              <div class="tile green">✓</div>
-            </div>
-            <div class="search">⌕ &nbsp; 搜尋 App</div>
-          </div>
-          <div class="dock">
-            <img src="../assets/icon.png" alt="">
-            <span class="pinned">◉</span>
-            <span class="pinned">▤</span>
-            <span class="divider"></span>
-            <span class="task active">▣ &nbsp; Finder</span>
-            <span class="task">◉ &nbsp; Safari</span>
-            <span class="task">⌘ &nbsp; Terminal</span>
-            <span class="divider"></span>
-            <span class="more">⌃</span>
-          </div>
+    <div class="stage-section" id="demo">
+      <div class="gallery" data-dh-demo role="region" aria-label="DockHarbor 實機截圖">
+        <div class="shot-tabs" aria-label="切換畫面">
+          <a id="view-0" href="#shot-0">啟動器桌面</a>
+          <a id="view-1" href="#shot-1">所有 App</a>
+          <a id="view-2" href="#shot-2">工具箱</a>
+          <a id="view-3" href="#shot-3">已隱藏的 App</a>
         </div>
-        <div class="caption">支援動態資料夾的啟動面板、帶標題視窗列與尾端「已隱藏的應用」選單</div>
+        <figure id="shot-0" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-desktop.webp" aria-label="放大截圖 · 啟動器桌面" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-desktop.webp" width="1568" height="1364" alt="啟動器桌面上的開發工具和媒體檔案夾，以及放大的「照片」圖像" fetchpriority="high" decoding="async">
+          </a>
+          <figcaption>用不同大小的檔案夾整理 App，也能個別放大常用 App 的圖像。</figcaption>
+        </figure>
+        <figure id="shot-1" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-all-apps.webp" aria-label="放大截圖 · 所有 App" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-all-apps.webp" width="1568" height="1364" alt="所有 App 的搜尋欄和最近安裝、書籍及開發工具分類" loading="lazy" decoding="async">
+          </a>
+          <figcaption>依名稱搜尋、按類別瀏覽，或在清單頂端找到最近安裝的 App。</figcaption>
+        </figure>
+        <figure id="shot-2" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-toolbox.webp" aria-label="放大截圖 · 工具箱" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-toolbox.webp" width="1568" height="1364" alt="工具磚尺寸選單、全部與執行中篩選項目，以及本機命令列工具" loading="lazy" decoding="async">
+          </a>
+          <figcaption>工具磚可選 1×1、2×1 或 2×2。切換到「執行中」，只看正在使用的工具。</figcaption>
+        </figure>
+        <figure id="shot-3" class="shot shot-wide">
+          <a class="shot-link" href="../assets/screenshots/bar-and-hidden-drawer.webp" aria-label="放大截圖 · 已隱藏的 App" aria-haspopup="dialog">
+            <img src="../assets/screenshots/bar-and-hidden-drawer.webp" width="1556" height="376" alt="底欄和右側展開的隱藏 App 抽屜" loading="lazy" decoding="async">
+          </a>
+          <figcaption>按下 ⌘H 隱藏 App 後，可從底欄右側的抽屜重新顯示。</figcaption>
+        </figure>
+        <dialog class="viewer" aria-labelledby="viewer-title">
+          <div class="viewer-controls">
+            <strong id="viewer-title"></strong>
+            <button type="button" data-size data-fit="符合視窗大小">原始大小</button>
+            <button type="button" data-close autofocus>關閉</button>
+          </div>
+          <div class="viewer-scroll" tabindex="0"><img alt=""></div>
+        </dialog>
       </div>
     </div>
 
     <section id="features">
-      <h2>為日常多視窗工作打造</h2>
+      <div class="section-head">
+        <h2>為高效率多視窗 Mac 工作流打造</h2>
+        <p class="section-sub">貼合原生 macOS 15 霧面材質與操作直覺，兼顧低延遲反應與非破壞性安全設計。</p>
+      </div>
       <div class="cards">
         <article class="card">
-          <h3>固定捷徑、視窗列與隱藏收納</h3>
-          <p>固定捷徑與帶標題的執行中視窗分區呈現。按 ⌘H 隱藏的執行中 App 會自動收納至欄尾的圖示格狀面板。</p>
+          <span class="card-kicker">工作列</span>
+          <h3>帶標題視窗與隱藏應用格狀面板</h3>
+          <p>固定捷徑與帶標題視窗分區呈現，具備三層焦點視覺、游標停留預覽、滾輪切窗與窄螢幕自動合併。按 ⌘H 隱藏的 App 收納至欄尾 2×2 霧面圖示格狀面板，並可與垃圾桶拖移換位。</p>
         </article>
         <article class="card">
-          <h3>自動收錄的啟動面板桌面</h3>
-          <p>自動將所有已安裝 App 加入桌面並保留你的排序與資料夾。支援 1×1 / 2×2 / 3×2 資料夾直接啟動、具垂直插入線提示的順暢拖移排序、拼音與首字母搜尋，刪除資料夾不會解除安裝 App。</p>
+          <span class="card-kicker">啟動面板</span>
+          <h3>2D 自由排列桌面與霧面資料夾</h3>
+          <p>新安裝的 App 自動收錄且不打亂既有配置。支援 2D 顯式座標與局部讓位、1×1 / 2×1 / 2×2 霧面資料夾就地氣泡展開、2×2 大圖示、三檔格線密度、拼音首字母搜尋與可還原的一鍵整理。</p>
         </article>
         <article class="card">
-          <h3>分螢幕與 Splits 虛擬螢幕獨立設定</h3>
-          <p>可同時為實體顯示器與 Splits 虛擬螢幕個別設定顯示或隱藏、停靠邊緣、寬度、大小、圖示／標籤樣式、自動隱藏與僅顯示該螢幕視窗；重新連線或分割／合併時自動回復各自設定。</p>
+          <span class="card-kicker">HarborToolboxKit</span>
+          <h3>Bento 內建工具箱與本機 CLI 工作台</h3>
+          <p>以 macOS 控制中心風格 1×1 / 2×1 / 2×2 Bento 混排呈現原生工具（鍵盤清潔鎖、離散滾輪反轉），整合 oneshot / service / PTY 本機 CLI 執行器、JSON 熱重載與記憶體環形日誌。</p>
         </article>
         <article class="card">
-          <h3>跨螢幕視窗避讓</h3>
-          <p>在所有實體螢幕與 Splits 虛擬螢幕上自動防止標準 App 視窗侵入可見顯示欄下方，並避開拖移中、全螢幕空間與跨螢幕視窗，同時保留原生系統 Dock 空間預留選項。</p>
+          <span class="card-kicker">多螢幕</span>
+          <h3>分螢幕、Splits 虛擬螢幕與視窗避讓</h3>
+          <p>實體顯示器與 Splits 虛擬螢幕皆可獨立設定顯示、停靠邊緣、寬度、縮放、標籤樣式、自動隱藏與僅本螢幕視窗過濾；背景輔助使用避讓防止標準視窗滑入顯示欄下方。</p>
         </article>
         <article class="card">
-          <h3>原生反應與鍵盤操作</h3>
-          <p>以原生 AppKit 與 SwiftUI 開發，提供快速目前桌面視窗切換、滾輪切換視窗、游標停留預覽、完整鍵盤導覽、捷徑整合與 Retina 清晰繪製。</p>
+          <span class="card-kicker">系統維護</span>
+          <h3>內建 App 解除安裝與安全垃圾桶管線</h3>
+          <p>掃描 <code>~/Library</code> 相關殘留並採保守預設勾選，經三級安全垃圾桶管線移至垃圾桶，完整保留「放回原處」與 Touch ID／管理員授權支援。</p>
         </article>
         <article class="card">
-          <h3>系統 Dock 安全備份與回復</h3>
-          <p>隱藏系統 Dock 前自動備份原始偏好設定，結束或異常當機重啟時自動還原，也隨時可透過終端機指令回復系統 Dock。</p>
+          <span class="card-kicker">安全回復</span>
+          <h3>系統 Dock 自動備份與一鍵回復</h3>
+          <p>隱藏系統 Dock 前自動備份原始偏好設定，結束或異常當機後自動還原；隨時也可在終端機執行 <code>make restore-dock</code> 回復系統 Dock。</p>
         </article>
       </div>
     </section>
@@ -117,9 +141,9 @@ Scripts/build-app.sh release</code></pre>
         <h2>權限與隱私權</h2>
         <p>不含任何遙測追蹤，所有系統權限皆為選用，僅在啟用對應功能時請求：</p>
         <ul class="perm-list">
-          <li><strong>輔助使用</strong> — 視窗列表與切換、分螢幕視窗過濾、跨螢幕視窗避讓與標準 Dock 標記讀取。</li>
+          <li><strong>輔助使用</strong> — 視窗切換、分螢幕過濾、跨螢幕避讓、標準標記與選用輸入工具。</li>
           <li><strong>螢幕錄製</strong> — 游標停留時顯示即時視窗預覽。</li>
-          <li><strong>自動化</strong> — 透過 Finder 清空垃圾桶，以及讀取支援播放器的播放進度。</li>
+          <li><strong>自動化</strong> — 透過 Finder 清空垃圾桶、解除安裝受保護 App 與讀取媒體進度。</li>
           <li><strong>完整磁碟取用權</strong> — 讀取未開啟 App 的最近使用文件與垃圾桶精確項目數。</li>
         </ul>
         <p>可在設定中回復系統 Dock，或執行下方指令：</p>
@@ -139,12 +163,13 @@ Scripts/build-app.sh release</code></pre>
     </section>
 
     <footer>
-      <p>DockHarbor · MIT · DockHarbor 貢獻者</p>
+      <p>DockHarbor v0.1.0 · MIT · DockHarbor 貢獻者</p>
       <p>
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/LICENSE">MIT License</a> ·
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/NOTICE.md">NOTICE</a>
       </p>
     </footer>
   </main>
+  <script src="../assets/demo.js" defer></script>
 </body>
 </html>

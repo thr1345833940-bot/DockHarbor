@@ -6,7 +6,7 @@
 
 - 独立维护的 macOS 应用，SwiftPM，最低 macOS 15。源自 MIT 许可的 Eskele（基线 30da2c4），归属与第三方许可见 NOTICE.md、LICENSE、ThirdParty/。原 Eskele 项目独立保留。
 - 当前开发分支 main。已完成 P1–P3 审核修复、分屏幕独立设置（物理屏与 Splits 虚拟屏）、跨屏窗口避让、点击与拖拽响应优化、`README.md` 与 `docs/` 六语言主页说明重构、主线程解耦与渲染/启动面板专项性能优化，以及内置应用卸载与残留清理模块；远端仓库为 `thr1345833940-bot/DockHarbor`（含 `docs/` GitHub Pages）。
-- 六语言项目站点在 docs/，应用语言为英语、简体中文、繁体中文、日语、韩语、西语。
+- 六语言项目站点在 docs/，应用语言为英语、简体中文、繁体中文、日语、韩语、西语。四页签共用四张英文真机 WebP 截图；`node --check docs/assets/demo.js` 和六语言页面 1440 / 390 像素宽度下的切换、方向键、放大及 Esc 检查通过。运行 `make docs` 可在本地复验，发布后还需核对 Pages 静态资源。
 
 ## 当前功能与取舍
 

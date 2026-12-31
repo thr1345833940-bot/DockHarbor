@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>DockHarbor — Alternativa de código abierto al Dock de macOS</title>
-  <meta name="description" content="Alternativa nativa al Dock de macOS con ventanas con título, escritorio de lanzador automático, ajustes independientes por pantalla física o virtual de Splits y protección de área de trabajo.">
+  <title>DockHarbor — Dock, lanzador y herramientas nativas para macOS</title>
+  <meta name="description" content="Alternativa nativa al Dock de macOS 15+ con ventanas con título, escritorio lanzador 2D con carpetas esmeriladas, caja de herramientas Bento y ejecutor CLI local, perfiles por pantalla Splits y protección de área de trabajo.">
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="../assets/style.css">
   <link rel="alternate" hreflang="en" href="../index.html">
@@ -17,8 +17,8 @@
 <body>
   <main class="wrap">
     <header>
-      <a class="brand" href="../es/index.html"><img src="../assets/icon.png" alt="">DockHarbor</a>
-      <nav aria-label="Languages">
+      <a class="brand" href="../es/index.html"><img src="../assets/icon.png" alt="">DockHarbor <span class="version-pill">v0.1.0</span></a>
+      <nav aria-label="Seleccionar idioma">
         <a href="../index.html" lang="en">English</a>
         <a href="../zh-Hans/index.html" lang="zh-Hans">简体中文</a>
         <a href="../zh-Hant/index.html" lang="zh-Hant">繁體中文</a>
@@ -29,77 +29,101 @@
     </header>
 
     <div class="hero">
-      <div>
-        <div class="eyebrow">Alternativa de código abierto al Dock de macOS</div>
-        <h1>Trabaja con más calma en tu Mac.</h1>
-        <p class="lead">Ten a mano tus apps fijadas, cambia entre ventanas por su título, organiza todas tus apps en un lanzador personalizable y configura de forma independiente cada monitor físico o pantalla virtual de Splits.</p>
-        <div class="buttons">
-          <a class="button primary" href="#features">Explorar funciones</a>
-          <a class="button" href="#build">Compilar desde el código</a>
-          <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
-        </div>
-        <p class="status">macOS 15+ · Swift 6 · MIT · 6 idiomas</p>
+      <div class="eyebrow">Alternativa de código abierto al Dock de macOS</div>
+      <h1>Tu Dock, Lanzador y Herramientas, unificados en macOS.</h1>
+      <p class="lead">Cambia entre ventanas por su título, organiza todas tus apps en un escritorio lanzador 2D con carpetas esmeriladas, usa interruptores nativos y comandos CLI locales en un solo lugar, y ajusta cada pantalla física o virtual de Splits.</p>
+      <div class="buttons">
+        <a class="button primary" href="#demo">Ver capturas</a>
+        <a class="button" href="#build">Compilar desde el código</a>
+        <a class="button" href="https://github.com/thr1345833940-bot/DockHarbor">GitHub</a>
       </div>
+      <div class="spec-strip">
+        <span>macOS 15+</span>
+        <span>Swift 6 · AppKit &amp; SwiftUI</span>
+        <span>Licencia MIT</span>
+        <span>6 idiomas</span>
+        <span>Sin telemetría</span>
+      </div>
+    </div>
 
-      <div>
-        <div class="preview" role="img" aria-label="Ilustración del lanzador y la barra de tareas de DockHarbor">
-          <div class="window">
-            <div class="window-top"><span class="tab-on">Escritorio</span><span>Todas las apps</span></div>
-            <div class="grid">
-              <div class="tile large"><span class="mini">⌁</span><span class="mini">▧</span><span class="mini">✦</span><span class="mini">···</span></div>
-              <div class="tile blue">◉</div>
-              <div class="tile green">✳</div>
-              <div class="tile orange">▤</div>
-              <div class="tile">⌘</div>
-              <div class="tile blue">◈</div>
-              <div class="tile">▥</div>
-              <div class="tile orange">◫</div>
-              <div class="tile green">✓</div>
-            </div>
-            <div class="search">⌕ &nbsp; Buscar apps</div>
-          </div>
-          <div class="dock">
-            <img src="../assets/icon.png" alt="">
-            <span class="pinned">◉</span>
-            <span class="pinned">▤</span>
-            <span class="divider"></span>
-            <span class="task active">▣ &nbsp; Finder</span>
-            <span class="task">◉ &nbsp; Safari</span>
-            <span class="task">⌘ &nbsp; Terminal</span>
-            <span class="divider"></span>
-            <span class="more">⌃</span>
-          </div>
+    <div class="stage-section" id="demo">
+      <div class="gallery" data-dh-demo role="region" aria-label="Capturas de DockHarbor">
+        <div class="shot-tabs" aria-label="Elegir vista">
+          <a id="view-0" href="#shot-0">Escritorio</a>
+          <a id="view-1" href="#shot-1">Todas las apps</a>
+          <a id="view-2" href="#shot-2">Herramientas</a>
+          <a id="view-3" href="#shot-3">Apps ocultas</a>
         </div>
-        <div class="caption">Escritorio de lanzador con carpetas dinámicas, ventanas con título y menú final de Apps ocultas</div>
+        <figure id="shot-0" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-desktop.webp" aria-label="Ampliar captura · Escritorio" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-desktop.webp" width="1568" height="1364" alt="Escritorio del lanzador con carpetas de desarrollo y multimedia y el icono ampliado de Fotos" fetchpriority="high" decoding="async">
+          </a>
+          <figcaption>Agrupa las apps en carpetas de distintos tamaños y amplía los iconos de las que más usas.</figcaption>
+        </figure>
+        <figure id="shot-1" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-all-apps.webp" aria-label="Ampliar captura · Todas las apps" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-all-apps.webp" width="1568" height="1364" alt="Buscador y lista de apps recientes, libros y herramientas de desarrollo" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Busca por nombre, explora las categorías o consulta las últimas apps instaladas.</figcaption>
+        </figure>
+        <figure id="shot-2" class="shot">
+          <a class="shot-link" href="../assets/screenshots/launcher-toolbox.webp" aria-label="Ampliar captura · Herramientas" aria-haspopup="dialog">
+            <img src="../assets/screenshots/launcher-toolbox.webp" width="1568" height="1364" alt="Menú de tamaños, filtros de actividad y herramientas locales de línea de comandos" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Elige mosaicos de 1×1, 2×1 o 2×2. El filtro «En ejecución» muestra solo las herramientas activas.</figcaption>
+        </figure>
+        <figure id="shot-3" class="shot shot-wide">
+          <a class="shot-link" href="../assets/screenshots/bar-and-hidden-drawer.webp" aria-label="Ampliar captura · Apps ocultas" aria-haspopup="dialog">
+            <img src="../assets/screenshots/bar-and-hidden-drawer.webp" width="1556" height="376" alt="Barra de DockHarbor con el cajón de apps ocultas abierto a la derecha" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Recupera las apps que ocultaste con ⌘H desde el cajón situado a la derecha de la barra.</figcaption>
+        </figure>
+        <dialog class="viewer" aria-labelledby="viewer-title">
+          <div class="viewer-controls">
+            <strong id="viewer-title"></strong>
+            <button type="button" data-size data-fit="Ajustar a la ventana">Tamaño original</button>
+            <button type="button" data-close autofocus>Cerrar</button>
+          </div>
+          <div class="viewer-scroll" tabindex="0"><img alt=""></div>
+        </dialog>
       </div>
     </div>
 
     <section id="features">
-      <h2>Pensado para flujos con múltiples ventanas</h2>
+      <div class="section-head">
+        <h2>Diseñado para flujos serenos con múltiples ventanas</h2>
+        <p class="section-sub">Materiales nativos de macOS 15, respuesta instantánea en AppKit y recuperación segura del sistema.</p>
+      </div>
       <div class="cards">
         <article class="card">
-          <h3>Accesos directos, ventanas y apps ocultas</h3>
-          <p>Separa los accesos fijados de las ventanas abiertas con título. Las apps ocultas (⌘H) quedan accesibles en una cuadrícula de iconos al final de la barra.</p>
+          <span class="card-kicker">Barra de tareas</span>
+          <h3>Ventanas con título y panel de apps ocultas</h3>
+          <p>Separa accesos fijados de ventanas abiertas con jerarquía de foco en tres niveles, miniaturas al pasar el puntero y agrupación automática. Las apps ocultas (⌘H) se reúnen en una cuadrícula esmerilada 2×2 intercambiable con la Papelera.</p>
         </article>
         <article class="card">
-          <h3>Escritorio de lanzador automático</h3>
-          <p>Incorpora automáticamente las apps instaladas conservando tu orden y carpetas. Crea carpetas 1×1, 2×2 o 3×2 con apertura directa, arrastra con guía de inserción en vivo, busca por nombre o iniciales y elimina carpetas sin desinstalar apps.</p>
+          <span class="card-kicker">Lanzador</span>
+          <h3>Escritorio 2D y carpetas esmeriladas</h3>
+          <p>Las apps instaladas aparecen automáticamente sin alterar tu orden. Organiza con coordenadas 2D, carpetas 1×1 / 2×1 / 2×2 con apertura emergente en su sitio, iconos grandes 2×2, 3 densidades y ordenación automática con Deshacer.</p>
         </article>
         <article class="card">
-          <h3>Ajustes por pantalla y soporte Splits</h3>
-          <p>Configura por separado cada monitor físico y cada pantalla virtual de Splits: visibilidad, borde, ancho, escala, estilo con o sin etiquetas, ocultación automática o filtrado de ventanas por pantalla.</p>
+          <span class="card-kicker">HarborToolboxKit</span>
+          <h3>Caja de herramientas Bento y CLI local</h3>
+          <p>Interruptores nativos estilo Centro de control (Bloqueo de teclado e Inversión de rueda discreta) en tarjetas 1×1 / 2×1 / 2×2 junto a un ejecutor CLI local para tareas oneshot, service y PTY con recarga automática JSON.</p>
         </article>
         <article class="card">
-          <h3>Evita ventanas bajo la barra</h3>
-          <p>Mantiene automáticamente las ventanas estándar fuera del área de las barras visibles en todas las pantallas físicas y virtuales, respetando arrastres activos, pantalla completa y ventanas entre monitores.</p>
+          <span class="card-kicker">Multipantalla</span>
+          <h3>Por pantalla, Splits y protección de área</h3>
+          <p>Configura por separado cada monitor físico y pantalla virtual de Splits: borde, ancho, escala, etiquetas, ocultación automática y filtrado por pantalla, evitando que las ventanas queden bajo la barra.</p>
         </article>
         <article class="card">
-          <h3>Respuesta nativa y control por teclado</h3>
-          <p>Desarrollado en AppKit y SwiftUI nativos, con cambio rápido en el espacio activo, cambio de ventanas con la rueda, miniaturas al pasar el puntero, navegación por teclado, Atajos e iconos Retina.</p>
+          <span class="card-kicker">Mantenimiento</span>
+          <h3>Desinstalador integrado y Papelera segura</h3>
+          <p>Revisa residuos en <code>~/Library</code> con selección conservadora antes de mover apps a la Papelera mediante una canalización segura de tres niveles que preserva «Sacar de la papelera» y autorización Touch ID.</p>
         </article>
         <article class="card">
-          <h3>Copia de seguridad y recuperación del Dock</h3>
-          <p>Respalda automáticamente los ajustes del Dock del sistema antes de ocultarlo y los restaura al salir o tras un cierre inesperado, con un comando CLI de rescate siempre disponible.</p>
+          <span class="card-kicker">Seguridad</span>
+          <h3>Copia y recuperación del Dock del sistema</h3>
+          <p>Respalda automáticamente los ajustes del Dock antes de ocultarlo y los restaura al salir o tras un fallo, además de ofrecer siempre el comando de rescate <code>make restore-dock</code>.</p>
         </article>
       </div>
     </section>
@@ -117,9 +141,9 @@ Scripts/build-app.sh release</code></pre>
         <h2>Permisos y privacidad</h2>
         <p>Sin telemetría ni rastreo. Todos los permisos de macOS son opcionales:</p>
         <ul class="perm-list">
-          <li><strong>Accesibilidad</strong> — cambio de ventanas, filtrado por pantalla, protección de área de trabajo y globos estándar del Dock.</li>
+          <li><strong>Accesibilidad</strong> — cambio de ventanas, filtrado por pantalla, protección de área, globos estándar y herramientas de entrada.</li>
           <li><strong>Grabación de pantalla</strong> — miniaturas en vivo al pasar el puntero.</li>
-          <li><strong>Automatización</strong> — vaciar la Papelera mediante Finder y leer progreso de reproductores compatibles.</li>
+          <li><strong>Automatización</strong> — vaciar la Papelera mediante Finder, desinstalar apps protegidas y leer progreso multimedia.</li>
           <li><strong>Acceso total al disco</strong> — documentos recientes de apps cerradas y recuento exacto de la Papelera.</li>
         </ul>
         <p>Restaura el Dock del sistema desde Ajustes o ejecuta:</p>
@@ -139,12 +163,13 @@ Scripts/build-app.sh release</code></pre>
     </section>
 
     <footer>
-      <p>DockHarbor · MIT · Colaboradores de DockHarbor</p>
+      <p>DockHarbor v0.1.0 · MIT · Colaboradores de DockHarbor</p>
       <p>
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/LICENSE">MIT License</a> ·
         <a href="https://github.com/thr1345833940-bot/DockHarbor/blob/main/NOTICE.md">NOTICE</a>
       </p>
     </footer>
   </main>
+  <script src="../assets/demo.js" defer></script>
 </body>
 </html>
