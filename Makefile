@@ -4,7 +4,7 @@ build:
 	swift build
 
 test:
-	@BIN=$$(swift build --show-bin-path) && DOCKHARBOR_TEST_EXECUTABLE="$$BIN/DockHarbor" swift test
+	@BIN=$$(swift build --show-bin-path) && DOCKHARBOR_TEST_EXECUTABLE="$$BIN/DockHarbor" swift test $(SWIFT_TEST_FLAGS)
 
 app:
 	@Scripts/build-app.sh release

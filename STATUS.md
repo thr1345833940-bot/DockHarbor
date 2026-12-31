@@ -231,3 +231,4 @@
 - GitHub CI 使用 Swift 6.3.3，PTY 集成测试因固定 Swift Build 产物路径找不到宿主可执行文件而失败。make test 现在通过 SwiftPM 的 --show-bin-path 提供真实产物路径，直接 swift test 则兼容标准 debug 路径。PTY 控制终端、行输入和退出状态断言保留。
 - 本地使用 Xcode 工具链运行 make test，845/845 通过，无编译警告；直接运行 swift test --filter ptyHasControllingTerminalAndAcceptsInput 也通过。远端 CI 结果见本次提交对应 Actions 运行。
 - 首次远端复验 PTY 通过，另有进程组清理和废纸篓主线程响应测试因 CI 调度延迟失败。进程组测试改为显式文件同步，避免子进程在测试发出停止请求前自然退出；状态等待超时现在明确失败。废纸篓测试保留阻塞发送器与主线程释放契约，放宽调度时限。本地全量 845 项及两项定向复验通过。
+- 第二次远端复验上述三项均通过，但五项其他异步服务用例在高负载下错过时限。CI 明确传入 --no-parallel，降低 AppKit、文件监听及子进程集成测试之间的竞争；本地默认执行方式保留。使用相同 CI 参数 make test SWIFT_TEST_FLAGS=--no-parallel 本地全量 845/845 通过。

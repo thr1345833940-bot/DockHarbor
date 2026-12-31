@@ -27,4 +27,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift --version
       - run: make build
-      - run: make test
+      # AppKit, file watchers and subprocess tests share the runner’s resources.
+      - run: make test SWIFT_TEST_FLAGS=--no-parallel
