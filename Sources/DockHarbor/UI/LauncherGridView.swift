@@ -78,6 +78,7 @@ final class LauncherGridView: NSView {
     var savedFolderScrollOriginY: CGFloat = 0
     var rootTileViews: [UUID: NSView] = [:]
     private var rootTileSignatures: [UUID: RootTileSignature] = [:]
+    private weak var activeHoveredTile: (any LauncherHoverableTile)?
     var cachedRootLayout: (
         items: [LauncherItem],
         positions: [UUID: LauncherGridPoint],
@@ -215,6 +216,9 @@ final class LauncherGridView: NSView {
 
         let rootHost: NSView
         let isFreshFolderOpen = openedFolder != nil && openedFolder?.id != lastAnimatedFolderID
+        if isFreshFolderOpen {
+            clearHoveredTile()
+        }
         if openedFolder != nil {
             let bg = rootBackground ?? LauncherGridBackground(frame: NSRect(x: 0, y: 0, width: width, height: rootHeight))
             bg.frame = NSRect(x: 0, y: 0, width: width, height: rootHeight)
@@ -331,6 +335,22 @@ final class LauncherGridView: NSView {
         }
     }
 
+
+    func handleTileHoverChange(_ tile: any LauncherHoverableTile, hovered: Bool) {
+        if hovered {
+            if activeHoveredTile !== tile {
+                activeHoveredTile?.clearHover()
+                activeHoveredTile = tile
+            }
+        } else if activeHoveredTile === tile {
+            activeHoveredTile = nil
+        }
+    }
+
+    func clearHoveredTile() {
+        activeHoveredTile?.clearHover()
+        activeHoveredTile = nil
+    }
 
     override func mouseDown(with event: NSEvent) {
         if folderID != nil && !folderArea.contains(convert(event.locationInWindow, from: nil)) {

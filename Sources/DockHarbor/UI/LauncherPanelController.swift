@@ -292,6 +292,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
         panel.level = .popUpMenu
         syncPinButton()
         grid.cancelDrag()
+        grid.clearHoveredTile()
         panel.orderOut(nil)
         isTearingDown = false
         lastClose = Date()
@@ -826,6 +827,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
 
+        scrollView.onScroll = { [weak self] in self?.grid.clearHoveredTile() }
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
         scrollView.automaticallyAdjustsContentInsets = false

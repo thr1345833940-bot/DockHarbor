@@ -35,6 +35,9 @@ extension LauncherGridView {
             tile.onMenu = { [weak self, weak tile] event in
                 if let tile { self?.onMenu?(app.id, tile, event) }
             }
+            tile.onHoverChange = { [weak self, weak tile] hovered in
+                if let tile { self?.handleTileHoverChange(tile, hovered: hovered) }
+            }
             tile.toolTip = app.name
             tile.setAccessibilityLabel(app.name)
             if entry == nil { tile.alphaValue = 0.48 }
@@ -105,6 +108,9 @@ extension LauncherGridView {
         button.onMenu = { [weak self, weak button] event in
             if let button { self?.onMenu?(id, button, event) }
         }
+        button.onHoverChange = { [weak self, weak button] hovered in
+            if let button { self?.handleTileHoverChange(button, hovered: hovered) }
+        }
         return button
     }
 
@@ -131,6 +137,9 @@ extension LauncherGridView {
         button.onUp = { [weak self] event in self?.finish(dragID, event: event) ?? false }
         button.onMenu = { [weak self, weak button] event in
             if let button { self?.onMenu?(menuID, button, event) }
+        }
+        button.onHoverChange = { [weak self, weak button] hovered in
+            if let button { self?.handleTileHoverChange(button, hovered: hovered) }
         }
         return button
     }
@@ -327,12 +336,20 @@ extension LauncherGridView {
 }
 
 @MainActor
-final class LauncherGridButton: NSButton {
+protocol LauncherHoverableTile: AnyObject {
+    var isHovered: Bool { get }
+    func clearHover()
+}
+
+@MainActor
+final class LauncherGridButton: NSButton, LauncherHoverableTile {
     var onActivate: (() -> Void)?
     var onDown: ((NSEvent) -> Void)?
     var onDrag: ((NSEvent) -> Void)?
     var onUp: ((NSEvent) -> Bool)?
     var onMenu: ((NSEvent) -> Void)?
+    var onHoverChange: ((Bool) -> Void)?
+    private(set) var isHovered = false
     private var hoverArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -354,38 +371,88 @@ final class LauncherGridButton: NSButton {
             userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
+        syncHoverWithCurrentMouseLocation()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearHover() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isHovered { applyHoverAppearance() }
     }
 
     override func mouseEntered(with event: NSEvent) {
         guard imagePosition != .noImage else { return }
+        setHovered(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+    }
+
+    func clearHover() {
+        let wasHovered = isHovered
+        isHovered = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+        if wasHovered { onHoverChange?(false) }
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        guard hovered else { clearHover(); return }
+        guard !isHovered else { return }
+        isHovered = true
+        applyHoverAppearance()
+        onHoverChange?(true)
+    }
+
+    private func applyHoverAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         }
     }
 
-    override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.clear.cgColor
+    private func syncHoverWithCurrentMouseLocation() {
+        guard isHovered else { return }
+        guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            clearHover()
+            return
+        }
+        let localPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if !bounds.contains(localPoint) || !visibleRect.contains(localPoint) {
+            clearHover()
+        }
     }
 
-    override func mouseDown(with event: NSEvent) { onDown?(event) }
+    override func mouseDown(with event: NSEvent) {
+        clearHover()
+        onDown?(event)
+    }
     override func mouseDragged(with event: NSEvent) { onDrag?(event) }
     override func mouseUp(with event: NSEvent) {
         if onUp?(event) != true, bounds.contains(convert(event.locationInWindow, from: nil)) {
             onActivate?()
         }
     }
-    override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
+    override func rightMouseDown(with event: NSEvent) {
+        clearHover()
+        onMenu?(event)
+    }
     override func accessibilityPerformPress() -> Bool { onActivate?(); return true }
 }
 
 /// No-card 2×2 proportional large app tile with hover-only subtle highlight.
 @MainActor
-final class LauncherLargeAppTile: NSView {
+final class LauncherLargeAppTile: NSView, LauncherHoverableTile {
     var onActivate: (() -> Void)?
     var onDown: ((NSEvent) -> Void)?
     var onDrag: ((NSEvent) -> Void)?
     var onUp: ((NSEvent) -> Bool)?
     var onMenu: ((NSEvent) -> Void)?
+    var onHoverChange: ((Bool) -> Void)?
+    private(set) var isHovered = false
     private var hoverArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -407,26 +474,74 @@ final class LauncherLargeAppTile: NSView {
             userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
+        syncHoverWithCurrentMouseLocation()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearHover() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isHovered { applyHoverAppearance() }
     }
 
     override func mouseEntered(with event: NSEvent) {
+        setHovered(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+    }
+
+    func clearHover() {
+        let wasHovered = isHovered
+        isHovered = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+        if wasHovered { onHoverChange?(false) }
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        guard hovered else { clearHover(); return }
+        guard !isHovered else { return }
+        isHovered = true
+        applyHoverAppearance()
+        onHoverChange?(true)
+    }
+
+    private func applyHoverAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
         }
     }
 
-    override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.clear.cgColor
+    private func syncHoverWithCurrentMouseLocation() {
+        guard isHovered else { return }
+        guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            clearHover()
+            return
+        }
+        let localPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if !bounds.contains(localPoint) || !visibleRect.contains(localPoint) {
+            clearHover()
+        }
     }
 
-    override func mouseDown(with event: NSEvent) { onDown?(event) }
+    override func mouseDown(with event: NSEvent) {
+        clearHover()
+        onDown?(event)
+    }
     override func mouseDragged(with event: NSEvent) { onDrag?(event) }
     override func mouseUp(with event: NSEvent) {
         if onUp?(event) != true, bounds.contains(convert(event.locationInWindow, from: nil)) {
             onActivate?()
         }
     }
-    override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
+    override func rightMouseDown(with event: NSEvent) {
+        clearHover()
+        onMenu?(event)
+    }
     override func accessibilityPerformPress() -> Bool { onActivate?(); return true }
 }
 
@@ -528,8 +643,15 @@ final class LauncherActionButton: NSButton {
 /// overscrolling never leaks to the outer desktop scroll view.
 @MainActor
 final class LauncherFolderScrollView: NSScrollView {
+    var onScroll: (() -> Void)?
+
     override func scrollWheel(with event: NSEvent) {
         guard hasVerticalScroller else { return }
         super.scrollWheel(with: event)
+    }
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        onScroll?()
     }
 }

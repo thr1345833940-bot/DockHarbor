@@ -30,10 +30,16 @@ final class LauncherCatalogTable: NSTableView {
 @MainActor
 final class LauncherDesktopScrollView: NSScrollView {
     var locksScrolling = false
+    var onScroll: (() -> Void)?
 
     override func scrollWheel(with event: NSEvent) {
         if locksScrolling { return }
         super.scrollWheel(with: event)
+    }
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        onScroll?()
     }
 }
 

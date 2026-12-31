@@ -593,6 +593,32 @@ final class HiddenAppTileView: NSView {
             owner: self)
         addTrackingArea(area)
         tracking = area
+        syncHoverWithCurrentMouseLocation()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearHover() }
+    }
+
+    func clearHover() {
+        guard isHovered || isPressed || !quitButton.isHidden else { return }
+        isHovered = false
+        isPressed = false
+        quitButton.isHidden = true
+        updateAppearance()
+    }
+
+    private func syncHoverWithCurrentMouseLocation() {
+        guard isHovered else { return }
+        guard let window, !isHiddenOrHasHiddenAncestor else {
+            clearHover()
+            return
+        }
+        let localPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if !bounds.contains(localPoint) || !visibleRect.contains(localPoint) {
+            clearHover()
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -602,10 +628,7 @@ final class HiddenAppTileView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        isPressed = false
-        quitButton.isHidden = true
-        updateAppearance()
+        clearHover()
     }
 
     override func mouseDown(with event: NSEvent) {

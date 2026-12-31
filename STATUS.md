@@ -8,7 +8,7 @@
 
 ## 当前功能与取舍
 
-- Dock 的固定入口与带标题的运行窗口分区，采用非活跃轻底 / 悬停 / 前台磨砂亮卡三层状态层级；已隐藏的运行应用统一收进栏末尾的 2×2 磨砂“已隐藏的应用”抽屉（支持独立宫格浮层、悬停快捷退出、全部显示，以及与废纸篓在最右侧拖拽换位）；中频应用已从底栏与右键菜单软退场（保留底层兼容接口）；支持全屏悬停显示和多屏策略。
+- Dock 的固定入口与带标题的运行窗口分区，采用非活跃轻底 / 悬停 / 前台磨砂亮卡三层状态层级；已隐藏的运行应用统一收进栏末尾的 2×2 磨砂“已隐藏的应用”抽屉（支持独立宫格浮层、悬停快捷退出、全部显示，以及与废纸篓在最右侧拖拽换位）；旧中频应用已通过 Layout v2 一次性迁移完成退场并清理专用分组/图标/菜单遗留代码（保留磁盘文件与用户后续手动固定能力）；支持全屏悬停显示和多屏策略。
 - 分屏幕独立设置（`Model/DisplaySettings.swift`、`Services/ScreenMetrics.swift`、`Windowing/ScreenCoordinator.swift`、`UI/PreferencesView.swift`）：物理屏按硬件 UUID 持久化，Splits 虚拟屏（`vendorID = 0xEEEE`）按稳定名称键持久化（同名冲突回退 UUID），因此同时支持多物理屏与 Splits 虚拟分屏，且调整 Splits 比例或合并/拆分后自动恢复各自设置；逐屏支持独立覆盖显示/隐藏、停靠边缘、宽度模式、缩放比例、图标/标签样式、自动隐藏与仅本屏窗口过滤。
 - 多屏工具栏局部刷新与低开销重绘（`Windowing/BarWindowController.swift`、`UI/BarContentView.swift`、`UI/ItemView.swift`、`Services/IconService.swift`）：按屏幕更新签名跳过未变更显示器，按布局签名区分焦点/角标等纯状态更新与布局变更（焦点切换不再重排或重设窗口 frame/z-order）；`ItemView` 全部绘制属性补齐 `!= oldValue` 变更检查、复用段落样式并缓存标签测高；`BarContentView` 对未变更复用项跳过重复图标查询且仅在子视图增删时调整 z-order；`IconService` 修复中频文件夹图标绕过缓存 `stat()` 并支持启动面板 48pt 图标后台预热。
 - 跨屏应用窗口避让与主线程 AX 解耦（`Model/WindowClearance.swift`、`Services/WindowClearanceService.swift`、`Services/WindowService.swift`、`Services/WindowInfoService.swift`、`Services/FullScreenMonitor.swift`、`Services/SpaceWindowService.swift`、`Model/DockModel.swift`）：
@@ -29,6 +29,8 @@
 - 本地固定签名由 Scripts/sign-local.sh 和 Scripts/build-app.sh 复用，Bundle ID 保持稳定；Scripts/sign-app.sh 已修复 macOS 默认 Bash 3.2 下空数组展开报错问题。不要重新生成签名身份或复制私钥入库。正式发行签名、公证、更新密钥需独立配置。
 
 ## 验证与安装
+
+- v0.1.0（2026-12-31）：修正启动器和隐藏抽屉在滚动、切页及关闭时的悬停残留，调整应用与窗口菜单，同步六语言固定操作文案。使用完整 Xcode 运行 `make test`，853/853 通过（DockHarbor 786、HarborToolboxKit 27、DockPrefsKit 26、TrashKit 14），含悬停互斥和滚动回归；Info.plist 和 12 份本地化文件均通过 `plutil -lint`。复验使用 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test`，单独的 Command Line Tools 缺少 TestingMacros。
 
 - 本轮完整 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 一次性通过 **753 项**（713 应用 + 26 DockPrefsKit + 14 TrashKit），新增覆盖文件夹拖出锁定投放态、桌面筛选栏（收藏/最近使用复用原图标 ID 与去重保序）以及六语言新增 `"All"` 词条一致性校验。
 - 已通过 `Scripts/build-app.sh release` 完成 Release 打包与固定签名严格校验，并覆盖安装至 `~/Applications/DockHarbor.app` 通过 LaunchServices 重启运行。

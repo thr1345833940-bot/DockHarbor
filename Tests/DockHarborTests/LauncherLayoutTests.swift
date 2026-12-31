@@ -856,3 +856,58 @@ private func sendLauncherDrag(window: NSWindow, grid: LauncherGridView, from gri
     #expect(placement.column == grid.currentColumns - 2)
     #expect(placement.width == 2 && placement.height == 2)
 }
+
+@MainActor
+@Test func launcherGridHoverIsMutuallyExclusiveAndClearsOnScrollAndTrackingRefresh() throws {
+    let entries = ["Alpha", "Beta", "Gamma"].map { launcherEntry($0, bundleID: "test.hover.\($0)") }
+    var largeApp = LauncherApplication(entries[2])
+    largeApp.isLarge = true
+    let items: [LauncherItem] = [
+        .app(LauncherApplication(entries[0])),
+        .app(LauncherApplication(entries[1])),
+        .app(largeApp),
+    ]
+
+    let scrollView = LauncherDesktopScrollView(frame: NSRect(x: 0, y: 0, width: 740, height: 220))
+    let grid = LauncherGridView(frame: NSRect(x: 0, y: 0, width: 740, height: 600))
+    scrollView.onScroll = { [weak grid] in grid?.clearHoveredTile() }
+    scrollView.documentView = grid
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 740, height: 600)
+
+    let tileA = try #require(grid.rootTileViews[items[0].id] as? LauncherGridButton)
+    let tileB = try #require(grid.rootTileViews[items[1].id] as? LauncherGridButton)
+    let tileLarge = try #require(grid.rootTileViews[items[2].id] as? LauncherLargeAppTile)
+
+    let dummyEvent = try #require(NSEvent.enterExitEvent(
+        with: .mouseEntered,
+        location: .zero,
+        modifierFlags: [],
+        timestamp: 0,
+        windowNumber: 0,
+        context: nil,
+        eventNumber: 0,
+        trackingNumber: 0,
+        userData: nil))
+
+    // Entering tile B while tile A is hovered must clear tile A (single-hover invariant).
+    tileA.mouseEntered(with: dummyEvent)
+    #expect(tileA.isHovered)
+    #expect(tileA.layer?.backgroundColor != NSColor.clear.cgColor)
+
+    tileB.mouseEntered(with: dummyEvent)
+    #expect(!tileA.isHovered)
+    #expect(tileA.layer?.backgroundColor == NSColor.clear.cgColor)
+    #expect(tileB.isHovered)
+
+    // Scrolling the enclosing scroll view clears active hover immediately.
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+    #expect(!tileB.isHovered)
+    #expect(tileB.layer?.backgroundColor == NSColor.clear.cgColor)
+
+    // Tracking area rebuild while detached/outside clears stale hover on both standard and large tiles.
+    tileLarge.mouseEntered(with: dummyEvent)
+    #expect(tileLarge.isHovered)
+    tileLarge.updateTrackingAreas()
+    #expect(!tileLarge.isHovered)
+    #expect(tileLarge.layer?.backgroundColor == NSColor.clear.cgColor)
+}

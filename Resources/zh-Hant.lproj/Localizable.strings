@@ -200,7 +200,6 @@
 "Install Automatically" = "自動安裝";
 "Items" = "項目";
 "Keep Both for Now" = "暫時保留兩者";
-"Keep in Bar" = "在欄中保留";
 "Keep pinned apps in their own group" = "將固定的應用單獨分組";
 "Key %lld" = "按鍵 %lld";
 "Keyboard" = "鍵盤";
@@ -705,3 +704,5 @@
 "Tile size" = "動態磚大小";
 "Unpinned" = "未釘選";
 "Show All" = "全部顯示";
+"Pin to Bar" = "釘選到欄";
+"More" = "更多";

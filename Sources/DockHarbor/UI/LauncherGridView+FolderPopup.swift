@@ -201,6 +201,7 @@ extension LauncherGridView {
                 let scrollFrame = NSRect(
                     x: 0, y: popup.headerHeight, width: folderArea.width, height: popup.viewportHeight)
                 let scroll = LauncherFolderScrollView(frame: scrollFrame)
+                scroll.onScroll = { [weak self] in self?.clearHoveredTile() }
                 scroll.drawsBackground = false
                 scroll.hasVerticalScroller = popup.needsScroll
                 scroll.hasHorizontalScroller = false

@@ -705,7 +705,6 @@
 
 /* Menu item: pin this app so it stays when it quits
    AppDelegate.swift:462 */
-"Keep in Bar" = "在栏中保留";
 
 /* PreferencesView.swift:271 */
 "Keep pinned apps in their own group" = "将固定的应用单独分组";
@@ -1939,3 +1938,5 @@
 "Tile size" = "磁贴尺寸";
 "Unpinned" = "未上墙";
 "Show All" = "全部显示";
+"Pin to Bar" = "固定到栏";
+"More" = "更多";

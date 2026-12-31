@@ -10,42 +10,38 @@ extension AppDelegate {
 
         switch item.kind {
         case .app(let ref):
-            let options = NSMenu()
-            options.autoenablesItems = false
-            options.addItem(action(
-                String(localized: "Keep in Bar", comment: "Menu item: pin this app so it stays when it quits"),
-                item, #selector(togglePin(_:)), state: model.isPinned(item)))
-            addRenameItems(to: options, for: item)
-            options.addItem(action(
-                String(localized: "Show in Finder", comment: "Menu item: reveal this item in Finder"),
-                item, #selector(revealInFinder(_:))))
-            if let loginItem = openAtLoginItem(for: item, ref: ref) { options.addItem(loginItem) }
             if item.isRunning {
+                addWindowSection(to: menu, for: item)
+                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                menu.addItem(pinToggleItem(for: item))
+                menu.addItem(action(
+                    String(localized: "Show in Finder", comment: "Menu item: reveal this item in Finder"),
+                    item, #selector(revealInFinder(_:))))
+                if let recent = recentDocumentsItem(for: item) { menu.addItem(recent) }
+
+                let more = NSMenu()
+                more.autoenablesItems = false
+                addRenameItems(to: more, for: item)
+                if let loginItem = openAtLoginItem(for: item, ref: ref) { more.addItem(loginItem) }
                 let forceRelaunch = action(
                     ClickAction.forceRelaunch.title(for: item), item, #selector(forceRelaunchApp(_:)))
                 addItem(
                     action(
                         String(localized: "Relaunch", comment: "Menu item: quit this app and open it again"),
                         item, #selector(relaunchApp(_:))),
-                    forcedBy: forceRelaunch, for: item, to: options)
-            }
-            options.addItem(.separator())
-            if LauncherUninstall.canTrash(ref.url) {
-                options.addItem(action(
-                    String(localized: "Uninstall…", comment: "Menu item: open the built-in app uninstaller"),
-                    item, #selector(uninstallApp(_:))))
-                options.addItem(.separator())
-            }
-            options.addItem(addSeparatorItem(before: item))
-            let optionsItem = NSMenuItem(
-                title: String(localized: "Options", comment: "Submenu holding the less-used item actions"),
-                action: nil, keyEquivalent: "")
-            optionsItem.submenu = options
-            menu.addItem(optionsItem)
-            if let recent = recentDocumentsItem(for: item) { menu.addItem(recent) }
+                    forcedBy: forceRelaunch, for: item, to: more)
+                if LauncherUninstall.canTrash(ref.url) {
+                    more.addItem(.separator())
+                    more.addItem(action(
+                        String(localized: "Uninstall…", comment: "Menu item: open the built-in app uninstaller"),
+                        item, #selector(uninstallApp(_:))))
+                }
+                let moreItem = NSMenuItem(
+                    title: String(localized: "More", comment: "Submenu holding less-used app actions"),
+                    action: nil, keyEquivalent: "")
+                moreItem.submenu = more
+                menu.addItem(moreItem)
 
-            if item.isRunning {
-                addWindowSection(to: menu, for: item)
                 menu.addItem(.separator())
                 addItem(
                     action(
@@ -67,6 +63,24 @@ extension AppDelegate {
                         String(localized: "Force Quit", comment: "Menu item: kill this app without asking it"),
                         item, #selector(forceQuitApp(_:))),
                     for: item, to: menu)
+            } else {
+                menu.addItem(action(
+                    String(localized: "Open", comment: "Menu item: open the disk in Finder"),
+                    item, #selector(openItem(_:))))
+                menu.addItem(action(
+                    String(localized: "Show in Finder", comment: "Menu item: reveal this item in Finder"),
+                    item, #selector(revealInFinder(_:))))
+                if let recent = recentDocumentsItem(for: item) { menu.addItem(recent) }
+                menu.addItem(.separator())
+                menu.addItem(pinToggleItem(for: item))
+                addRenameItems(to: menu, for: item)
+                if let loginItem = openAtLoginItem(for: item, ref: ref) { menu.addItem(loginItem) }
+                if LauncherUninstall.canTrash(ref.url) {
+                    menu.addItem(.separator())
+                    menu.addItem(action(
+                        String(localized: "Uninstall…", comment: "Menu item: open the built-in app uninstaller"),
+                        item, #selector(uninstallApp(_:))))
+                }
             }
 
         case .window(_, let window):
@@ -82,13 +96,15 @@ extension AppDelegate {
             // which is a menu item and has no close button to press.
             close.isEnabled = window.isReachable && !window.isOffSpace
             menu.addItem(close)
-            menu.addItem(action(
-                String(localized: "Hide App", comment: "Hide all windows of the app that owns this window"),
-                item, #selector(toggleHide(_:))))
             menu.addItem(.separator())
+            menu.addItem(pinToggleItem(for: item))
             menu.addItem(action(
                 String(localized: "Show in Finder", comment: "Menu item: reveal this item in Finder"),
                 item, #selector(revealInFinder(_:))))
+            menu.addItem(.separator())
+            menu.addItem(action(
+                String(localized: "Hide App", comment: "Hide all windows of the app that owns this window"),
+                item, #selector(toggleHide(_:))))
             let name = appName(for: item)
             addItem(
                 action(
@@ -230,12 +246,21 @@ extension AppDelegate {
         return menu
     }
 
+    /// Verb-based pin toggle ("Pin to Bar" / "Remove from Bar") so menus stay flush-left without
+    /// a checkmark gutter.
+    private func pinToggleItem(for item: DockItem) -> NSMenuItem {
+        let title = model.isPinned(item)
+            ? String(localized: "Remove from Bar", comment: "Menu item: unpin this item")
+            : String(localized: "Pin to Bar", comment: "Menu item: pin this app so it stays when it quits")
+        return action(title, item, #selector(togglePin(_:)))
+    }
+
     /// Window list, or the single affordance that leads to granting Accessibility.
     private func addWindowSection(to menu: NSMenu, for item: DockItem) {
         guard item.pid != nil else { return }
 
         guard windows.isTrusted else {
-            menu.addItem(.separator())
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
             let grant = NSMenuItem(
                 title: String(
                     localized: "Enable Window List…",
@@ -251,7 +276,7 @@ extension AppDelegate {
 
         let list = windowChoices(for: item)
         guard !list.isEmpty else { return }
-        menu.addItem(.separator())
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         addWindowChoices(to: menu, references: list, toggles: false)
     }
 

@@ -200,7 +200,6 @@
 "Install Automatically" = "自動インストール";
 "Items" = "項目";
 "Keep Both for Now" = "今は両方を使用";
-"Keep in Bar" = "バーに固定";
 "Keep pinned apps in their own group" = "固定したアプリを独立したグループにする";
 "Key %lld" = "キー %lld";
 "Keyboard" = "キーボード";
@@ -705,3 +704,5 @@
 "Tile size" = "タイルサイズ";
 "Unpinned" = "未ピン留め";
 "Show All" = "すべて表示";
+"Pin to Bar" = "バーに固定";
+"More" = "その他";

@@ -200,7 +200,6 @@
 "Install Automatically" = "자동 설치";
 "Items" = "항목";
 "Keep Both for Now" = "일단 둘 다 유지";
-"Keep in Bar" = "막대에 유지";
 "Keep pinned apps in their own group" = "고정 앱을 별도 그룹에 유지";
 "Key %lld" = "키 %lld";
 "Keyboard" = "키보드";
@@ -705,3 +704,5 @@
 "Tile size" = "타일 크기";
 "Unpinned" = "고정 안 됨";
 "Show All" = "모두 보기";
+"Pin to Bar" = "막대에 고정";
+"More" = "더 보기";

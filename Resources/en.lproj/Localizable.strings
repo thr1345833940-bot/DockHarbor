@@ -705,7 +705,6 @@
 
 /* Menu item: pin this app so it stays when it quits
    AppDelegate.swift:462 */
-"Keep in Bar" = "Keep in Bar";
 
 /* PreferencesView.swift:271 */
 "Keep pinned apps in their own group" = "Keep pinned apps in their own group";
@@ -1939,3 +1938,5 @@
 "Tile size" = "Tile size";
 "Unpinned" = "Unpinned";
 "Show All" = "Show All";
+"Pin to Bar" = "Pin to Bar";
+"More" = "More";

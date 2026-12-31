@@ -200,7 +200,6 @@
 "Install Automatically" = "Instalar automáticamente";
 "Items" = "Elementos";
 "Keep Both for Now" = "Mantener ambos por ahora";
-"Keep in Bar" = "Mantener en la barra";
 "Keep pinned apps in their own group" = "Agrupar las apps fijadas por separado";
 "Key %lld" = "Tecla %lld";
 "Keyboard" = "Teclado";
@@ -705,3 +704,5 @@
 "Tile size" = "Tamaño del mosaico";
 "Unpinned" = "Sin fijar";
 "Show All" = "Mostrar todo";
+"Pin to Bar" = "Fijar en la barra";
+"More" = "Más";
