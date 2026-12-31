@@ -103,6 +103,8 @@ public final class HarborToolboxController: ObservableObject {
     }
     var selectedTool: CLIToolManifest? { displayTools.first { $0.id == selectedID } }
     var directory: URL { registry.directory }
+
+    public func openConfigurationFolder() { NSWorkspace.shared.open(directory) }
     var isSyncing: Bool { syncingPath }
     func select(_ id: String) {
         selectedID = id

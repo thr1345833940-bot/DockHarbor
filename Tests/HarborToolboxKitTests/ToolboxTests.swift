@@ -39,12 +39,24 @@ private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (T
 @Test func discreteScrollReversesAxesButNeverContinuousScroll() throws {
     let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: -2, wheel3: 0))
     event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+    let fixedYBefore = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1)
+    let pointYBefore = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+    let fixedXBefore = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2)
+    let pointXBefore = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+
     InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
     #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
+    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == -fixedYBefore)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -pointYBefore)
     #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == 2)
+    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2) == -fixedXBefore)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == -pointXBefore)
+
     event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
     InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
     #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
+    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == -fixedYBefore)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -pointYBefore)
 }
 
 @Test func oneShotCollectsBothStreamsAndPreservesArgv() async throws {

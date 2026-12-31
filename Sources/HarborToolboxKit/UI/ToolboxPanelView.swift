@@ -5,26 +5,37 @@ struct ToolboxPanelView: View {
     @ObservedObject var controller: HarborToolboxController
     @State private var followOutput = true
 
+    private static let controlCenterBlue = Color(red: 0.039, green: 0.518, blue: 1.0)
+
     var body: some View {
         GeometryReader { outer in
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 toolbar
-                if !visibleBuiltins.isEmpty { switches(maxHeight: max(48, outer.size.height * 0.34)) }
+                if !visibleBuiltins.isEmpty { switches(maxHeight: max(56, outer.size.height * 0.34)) }
                 else if controller.pinnedIDs.isEmpty && controller.query.isEmpty && !controller.runningOnly {
-                    Text("Pin tools in Toolbox settings or search to use them.").font(.caption).foregroundStyle(.secondary)
+                    Text("Pin tools in Toolbox settings or search to use them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                GeometryReader { geometry in
-                    if geometry.size.width >= 540 {
-                        HStack(spacing: 10) {
-                            list.frame(width: max(190, geometry.size.width * 0.42 - 5))
-                            Divider()
-                            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    } else {
-                        VStack(spacing: 6) {
-                            list.frame(maxHeight: max(70, geometry.size.height * 0.4))
-                            Divider()
-                            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if controller.filteredTools.isEmpty && controller.selectedTool == nil {
+                    emptyCLIState
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GeometryReader { geometry in
+                        if geometry.size.width >= 540 {
+                            HStack(spacing: 12) {
+                                list.frame(width: max(200, geometry.size.width * 0.40 - 6))
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(width: 1)
+                                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                list.frame(maxHeight: max(76, geometry.size.height * 0.4))
+                                Divider().opacity(0.5)
+                                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
                         }
                     }
                 }
@@ -38,7 +49,8 @@ struct ToolboxPanelView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .sheet(item: $controller.editing, onDismiss: { controller.endEditing() }) { tool in
             AddCLIToolSheet(controller: controller, draft: tool)
@@ -46,26 +58,109 @@ struct ToolboxPanelView: View {
     }
 
     private var toolbar: some View {
-        HStack {
-            Picker("", selection: $controller.runningOnly) {
-                Text("All").tag(false)
-                Text("Running").tag(true)
+        HStack(spacing: 14) {
+            scopeTab(title: String(localized: "All"), isSelected: !controller.runningOnly, showDot: false) {
+                controller.runningOnly = false
             }
-            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 190)
+            scopeTab(title: String(localized: "Running"), isSelected: controller.runningOnly, showDot: true) {
+                controller.runningOnly = true
+            }
             Spacer()
             Button { controller.edit(CLIToolManifest()) } label: {
-                HStack(spacing: 4) { Image(systemName: "plus"); Text("Add CLI") }
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Add CLI")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                )
             }
-            Button {
-                controller.setPinned(!controller.isPinned)
-            } label: {
-                Image(systemName: controller.isPinned ? "pin.fill" : "pin")
-            }
-            .help(String(localized: "Keep toolbox open"))
-            Button { NSWorkspace.shared.open(controller.directory) } label: { Image(systemName: "folder") }
-                .help(String(localized: "Open tool configuration folder"))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.borderless)
+    }
+
+    private func scopeTab(title: String, isSelected: Bool, showDot: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                HStack(spacing: 5) {
+                    if showDot {
+                        Circle()
+                            .fill(Color.green.opacity(isSelected ? 0.95 : 0.65))
+                            .frame(width: 5, height: 5)
+                    }
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.primary.opacity(0.94) : Color.primary.opacity(0.46))
+                }
+                Capsule()
+                    .fill(isSelected ? Color.primary.opacity(0.72) : Color.clear)
+                    .frame(height: 1.5)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyCLIState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            VStack(spacing: 12) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("No CLI tools")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button {
+                        var tool = CLIToolManifest()
+                        tool.lifecycle = .service
+                        controller.edit(tool)
+                    } label: {
+                        Text("New background service")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        controller.edit(CLIToolManifest())
+                    } label: {
+                        Text("New command")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            Spacer()
+        }
     }
 
     private var visibleBuiltins: [ToolboxToolDefinition] { controller.visibleBuiltins }
@@ -75,7 +170,7 @@ struct ToolboxPanelView: View {
         // Keep space available for CLI output even if the user pins the entire future catalogue.
         let rows = (visibleBuiltins.count + columns - 1) / columns
         return ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                 ForEach(visibleBuiltins) { tool in
                     nativeTile(tool)
                         .contextMenu {
@@ -87,7 +182,7 @@ struct ToolboxPanelView: View {
                 }
             }
         }
-        .frame(height: min(132, maxHeight, CGFloat(rows * 68 + max(0, rows - 1) * 8)))
+        .frame(height: min(140, maxHeight, CGFloat(rows * 66 + max(0, rows - 1) * 10)))
     }
 
     @ViewBuilder private func nativeTile(_ tool: ToolboxToolDefinition) -> some View {
@@ -97,11 +192,35 @@ struct ToolboxPanelView: View {
             : (activity.isActive ? String(localized: "Running") : String(localized: "Run"))
         if tool.interaction == .menu, let options = controller.nativeOptions(for: tool) {
             Menu { options } label: {
-                HStack { Image(systemName: tool.symbol); Text(tool.title); Spacer() }.padding(8)
+                HStack(spacing: 11) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.primary.opacity(0.09))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: tool.symbol)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.82))
+                    }
+                    Text(tool.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            .menuIndicator(.hidden)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15)
+                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
+            )
         } else {
             tile(title: tool.title, symbol: tool.symbol, status: status, enabled: activity.isActive,
                  action: { controller.invokeNative(tool.id) }, options: controller.nativeOptions(for: tool))
@@ -110,14 +229,25 @@ struct ToolboxPanelView: View {
 
     private func tile(title: String, symbol: String, status: String, enabled: Bool, action: @escaping () -> Void,
                       options: AnyView?) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button(action: action) {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: symbol).font(.title2)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.callout.weight(.medium)).lineLimit(2)
+                HStack(alignment: .center, spacing: 11) {
+                    ZStack {
+                        Circle()
+                            .fill(enabled ? Self.controlCenterBlue : Color.primary.opacity(0.09))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: symbol)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(enabled ? Color.white : Color.primary.opacity(0.80))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary.opacity(enabled ? 0.96 : 0.86))
+                            .lineLimit(1)
                         Text(status)
-                            .font(.caption).foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(enabled ? Self.controlCenterBlue : Color.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -125,38 +255,43 @@ struct ToolboxPanelView: View {
             }
             .buttonStyle(.plain)
             if let options {
-                Menu { options } label: { Image(systemName: "chevron.down").font(.caption) }
-                    .menuStyle(.borderlessButton).fixedSize()
+                Menu { options } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 56)
-        .background(enabled ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .background(
+            Color.primary.opacity(enabled ? 0.135 : 0.065),
+            in: RoundedRectangle(cornerRadius: 15)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(Color.primary.opacity(enabled ? 0.15 : 0.09), lineWidth: 0.5)
+        )
     }
 
     private var list: some View {
         ScrollView {
             LazyVStack(spacing: 4) {
-                if controller.filteredTools.isEmpty {
-                    VStack(spacing: 8) {
-                        Text("No CLI tools").foregroundStyle(.secondary)
-                        Button("New background service") {
-                            var tool = CLIToolManifest()
-                            tool.lifecycle = .service
-                            controller.edit(tool)
-                        }
-                        Button("New command") { controller.edit(CLIToolManifest()) }
-                    }.padding()
-                }
                 ForEach(controller.filteredTools) { tool in
                     let snapshot = controller.snapshots[tool.id]
+                    let isSelected = controller.selectedID == tool.id
                     HStack(spacing: 8) {
                         Button { controller.select(tool.id) } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: tool.icon).font(.title3).frame(width: 24)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(tool.title).lineLimit(1)
+                                    Text(tool.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                                     HStack(spacing: 4) {
                                         Circle().fill(color(snapshot?.state ?? .stopped)).frame(width: 6, height: 6)
                                         Text(modeTitle(tool.lifecycle)).lineLimit(1)
@@ -175,12 +310,19 @@ struct ToolboxPanelView: View {
                             }
                         } label: {
                             Image(systemName: snapshot?.state.active == true ? "stop.fill" : "play.fill")
-                                .foregroundStyle(snapshot?.state.active == true ? Color.secondary : Color.accentColor)
+                                .foregroundStyle(snapshot?.state.active == true ? Color.secondary : Self.controlCenterBlue)
                         }.buttonStyle(.borderless)
                     }
-                    .padding(8)
-                    .background(controller.selectedID == tool.id ? Color.accentColor.opacity(0.17) : Color.primary.opacity(0.035),
-                                in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        isSelected ? Color.primary.opacity(0.12) : Color.primary.opacity(0.035),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(isSelected ? Color.primary.opacity(0.14) : Color.clear, lineWidth: 0.5)
+                    )
                 }
             }
         }
@@ -248,7 +390,7 @@ struct ToolboxPanelView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
                 if tool.lifecycle == .pty {
                     HStack {
                         TextField("Send command", text: $controller.command).onSubmit { controller.send() }
@@ -258,10 +400,10 @@ struct ToolboxPanelView: View {
                 }
             }
         } else {
-            VStack {
+            VStack(spacing: 8) {
                 Spacer()
-                Image(systemName: "terminal").font(.system(size: 28)).foregroundStyle(.secondary)
-                Text("Select a tool to view its output").foregroundStyle(.secondary)
+                Image(systemName: "terminal").font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
+                Text("Select a tool to view its output").font(.system(size: 12.5)).foregroundStyle(.secondary)
                 Spacer()
             }
         }

@@ -960,7 +960,6 @@
 
 /* Button at the bottom of the launcher
    LauncherPanelController.swift:372 */
-"Open Applications Folder" = "打开“应用程序”文件夹";
 
 /* Menu item: open the Calendar app
    AppDelegate.swift:582 */
@@ -1662,8 +1661,6 @@
 
 "Could not save desktop layout" = "无法保存桌面布局";
 
-"Desktop Options" = "桌面选项";
-
 "Delete Folder" = "删除文件夹";
 
 "Export Desktop Layout" = "导出桌面布局";
@@ -1830,7 +1827,6 @@
 "Input permission…" = "输入权限…";
 "Invalid tool configuration" = "工具配置无效";
 "Invalid working directory" = "工作目录无效";
-"Keep toolbox open" = "保持工具箱打开";
 "Keyboard cleaning lock" = "键盘清洁锁";
 "Keyboard locked — click to unlock" = "键盘已锁定 · 点击解锁";
 "Move down" = "下移";
@@ -1898,3 +1894,25 @@
 "Hidden tools can still be found by search or used with assigned shortcuts." = "未上墙的工具仍可通过搜索或已绑定的快捷键使用。";
 "Pin tools in Toolbox settings or search to use them." = "在工具箱设置中勾选工具，或直接搜索使用。";
 "Stop" = "停止";
+
+/* Launcher HIG redesign & desktop grid enhancements */
+"Grid Density" = "网格密度";
+"Relaxed · 6 Columns" = "宽松 · 6 列";
+"Standard · 7 Columns" = "标准 · 7 列";
+"Compact · 8 Columns" = "紧凑 · 8 列";
+"Auto-Arrange Desktop" = "一键整理桌面";
+"Compact Pack" = "紧凑排列";
+"Large Icons & Folders First" = "大图标与文件夹优先";
+"Sort by Name (A–Z)" = "按名称排序（A–Z）";
+"Sort by Recent Apps" = "按最近使用排序";
+"Desktop compacted" = "已紧凑排列桌面";
+"Sorted with large blocks first" = "已按大图标与文件夹优先排序";
+"Sorted by name" = "已按名称排序";
+"Sorted by recent usage" = "已按最近使用排序";
+"Undo" = "撤销";
+"Enlarge Icon (2×2)" = "放大图标（2×2）";
+"Standard Icon Size (1×1)" = "恢复标准图标（1×1）";
+"Keep panel open" = "固定面板不自动关闭";
+"Unpin panel" = "取消固定面板";
+"Power Options" = "电源选项";
+"Open Tool Configuration Folder" = "打开工具配置文件夹";

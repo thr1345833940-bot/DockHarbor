@@ -101,6 +101,7 @@ final class LauncherGridView: NSView {
     var mergeWork: DispatchWorkItem?
     var outsideArmed = false
     var mergeArmed = false
+    var density: LauncherGridDensity = .standard
     let pitch: CGFloat = 94
     let spacing: CGFloat = 6
     static let dimmedRootAlpha: CGFloat = 0.45
@@ -129,6 +130,8 @@ final class LauncherGridView: NSView {
         var item: LauncherItem
         var resolvedPaths: [String?]
         var folderStyle: LauncherFolderStyle?
+        var isLarge: Bool
+        var density: LauncherGridDensity
         var compactMode: Bool
         var folderSize: NSSize?
         var scale: CGFloat
@@ -143,9 +146,12 @@ final class LauncherGridView: NSView {
         height: CGFloat,
         visibleOriginY: CGFloat = 0,
         positions: [UUID: LauncherGridPoint] = [:],
-        savedColumns: Int? = nil
+        savedColumns: Int? = nil,
+        density: LauncherGridDensity = .standard
     ) {
         guard !isDragging else { return }
+        let densityChanged = self.density != density
+        self.density = density
         let iconRevision = IconService.shared.revision
         let iconsChanged = lastIconRevision != iconRevision
         lastIconRevision = iconRevision
@@ -158,7 +164,7 @@ final class LauncherGridView: NSView {
         self.folderID = folderID
         self.rootPositions = positions
         self.savedGridColumns = savedColumns
-        syncViews(width: width, minimumHeight: height, visibleOriginY: visibleOriginY, catalogChanged: catalogChanged || iconsChanged)
+        syncViews(width: width, minimumHeight: height, visibleOriginY: visibleOriginY, catalogChanged: catalogChanged || iconsChanged || densityChanged)
     }
 
     private func syncViews(
@@ -168,9 +174,11 @@ final class LauncherGridView: NSView {
         catalogChanged: Bool
     ) {
         let width = max(1, width)
-        let columns = max(1, Int((width - 24) / pitch))
-        let cell = min(pitch, max(60, (width - 24) / CGFloat(columns)))
-        let left = max(8, (width - CGFloat(columns) * cell) / 2)
+        let preferredColumns = density.columns
+        let maxFitting = max(1, Int((width - 28) / 72))
+        let columns = width >= 540 ? preferredColumns : min(preferredColumns, maxFitting)
+        let cell = max(60, floor((width - 28) / CGFloat(columns)))
+        let left = max(12, floor((width - CGFloat(columns) * cell) / 2))
         rootGridMetrics = (columns, cell, left)
 
         let rootLayout: [LauncherGridPlacement]
@@ -221,7 +229,7 @@ final class LauncherGridView: NSView {
         }
 
         let shouldAnimateReflow = animateNextLayout && !isDragging && openedFolder == nil
-            && lastLayoutColumns == columns && lastLayoutColumns > 0
+            && lastLayoutColumns > 0
         animateNextLayout = false
         lastLayoutColumns = columns
 
@@ -236,10 +244,17 @@ final class LauncherGridView: NSView {
         for (item, target) in zip(items, rootTargets) {
             let sig = tileSignature(for: item, frame: target.frame, scale: scale)
             let tileView: NSView
-            let reused: Bool
-            if let existing = rootTileViews[item.id], rootTileSignatures[item.id] == sig {
+            let existing = rootTileViews[item.id]
+            let previousFrame = existing?.frame
+            var previousSignature = rootTileSignatures[item.id]
+            previousSignature?.density = sig.density
+            if let existing, rootTileSignatures[item.id] == sig {
                 tileView = existing
-                reused = true
+            } else if let existing, previousSignature == sig, !sig.isLarge,
+                      sig.folderStyle == nil || sig.compactMode,
+                      updateSingleCellTile(existing, item: item) {
+                tileView = existing
+                rootTileSignatures[item.id] = sig
             } else {
                 rootTileViews[item.id]?.removeFromSuperview()
                 switch item {
@@ -248,11 +263,15 @@ final class LauncherGridView: NSView {
                 }
                 rootTileViews[item.id] = tileView
                 rootTileSignatures[item.id] = sig
-                reused = false
+                if shouldAnimateReflow, let previousFrame {
+                    // New multi-cell contents are already laid out at the destination size.
+                    // Animate their position from the previous origin without stretching children.
+                    tileView.setFrameOrigin(previousFrame.origin)
+                }
             }
             if tileView.superview !== rootHost { rootHost.addSubview(tileView) }
             if tileView.frame != target.frame {
-                if shouldAnimateReflow && reused {
+                if shouldAnimateReflow && previousFrame != nil {
                     animatedMoves.append((tileView, target.frame))
                 } else {
                     tileView.frame = target.frame
@@ -284,22 +303,27 @@ final class LauncherGridView: NSView {
     private func tileSignature(for item: LauncherItem, frame: NSRect, scale: CGFloat) -> RootTileSignature {
         switch item {
         case .app(let app):
+            let large = app.isLarge == true && frame.width >= rootGridMetrics.cell * 1.5
             return RootTileSignature(
                 item: item,
                 resolvedPaths: [app.resolve(in: catalogIndex)?.url?.standardizedFileURL.path],
                 folderStyle: nil,
+                isLarge: large,
+                density: density,
                 compactMode: false,
-                folderSize: nil,
+                folderSize: large ? NSSize(width: frame.width.rounded(), height: frame.height.rounded()) : nil,
                 scale: scale,
                 iconRevision: IconService.shared.revision)
         case .folder(let folder):
-            let compact = folder.style == .small1x1 || frame.width < pitch * 1.5
+            let compact = folder.style == .small1x1 || frame.width < rootGridMetrics.cell * 1.5
             let paths = folder.apps.map { $0.resolve(in: catalogIndex)?.url?.standardizedFileURL.path }
             let size = compact ? nil : NSSize(width: frame.width.rounded(), height: frame.height.rounded())
             return RootTileSignature(
                 item: item,
                 resolvedPaths: paths,
                 folderStyle: folder.style,
+                isLarge: false,
+                density: density,
                 compactMode: compact,
                 folderSize: size,
                 scale: scale,

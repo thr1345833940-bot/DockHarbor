@@ -102,7 +102,6 @@
 "Denied" = "Denegado";
 "Design" = "Diseño";
 "Desktop" = "Escritorio";
-"Desktop Options" = "Opciones del escritorio";
 "Detecting full screen needs Accessibility." = "Detectar la pantalla completa requiere permiso de Accesibilidad.";
 "Developed by %@" = "Desarrollado por %@";
 "Developer Tools" = "Herramientas de desarrollo";
@@ -277,7 +276,6 @@
 "Opacity" = "Opacidad";
 "Opaque" = "Opaco";
 "Open" = "Abrir";
-"Open Applications Folder" = "Abrir carpeta Aplicaciones";
 "Open Calendar" = "Abrir Calendario";
 "Open Folder" = "Abrir carpeta";
 "Open Privacy Settings" = "Abrir ajustes de privacidad";
@@ -595,7 +593,6 @@
 "Input permission…" = "Permiso de entrada…";
 "Invalid tool configuration" = "Configuración no válida";
 "Invalid working directory" = "Directorio de trabajo no válido";
-"Keep toolbox open" = "Mantener caja de herramientas abierta";
 "Keyboard cleaning lock" = "Bloqueo para limpiar el teclado";
 "Keyboard locked — click to unlock" = "Teclado bloqueado · Clic para desbloquear";
 "Move down" = "Mover abajo";
@@ -663,3 +660,25 @@
 "Hidden tools can still be found by search or used with assigned shortcuts." = "Las herramientas ocultas pueden buscarse o usarse con los atajos asignados.";
 "Pin tools in Toolbox settings or search to use them." = "Fija herramientas en los ajustes o búscalas para usarlas.";
 "Stop" = "Detener";
+
+/* Launcher HIG redesign & desktop grid enhancements */
+"Grid Density" = "Densidad de la cuadrícula";
+"Relaxed · 6 Columns" = "Amplia · 6 columnas";
+"Standard · 7 Columns" = "Estándar · 7 columnas";
+"Compact · 8 Columns" = "Compacta · 8 columnas";
+"Auto-Arrange Desktop" = "Organizar escritorio automáticamente";
+"Compact Pack" = "Compactar espacios";
+"Large Icons & Folders First" = "Iconos grandes y carpetas primero";
+"Sort by Name (A–Z)" = "Ordenar por nombre (A–Z)";
+"Sort by Recent Apps" = "Ordenar por uso reciente";
+"Desktop compacted" = "Escritorio compactado";
+"Sorted with large blocks first" = "Ordenado con iconos grandes y carpetas primero";
+"Sorted by name" = "Ordenado por nombre";
+"Sorted by recent usage" = "Ordenado por uso reciente";
+"Undo" = "Deshacer";
+"Enlarge Icon (2×2)" = "Ampliar icono (2×2)";
+"Standard Icon Size (1×1)" = "Restaurar tamaño estándar (1×1)";
+"Keep panel open" = "Mantener el panel fijado";
+"Unpin panel" = "Desfijar panel";
+"Power Options" = "Opciones de energía";
+"Open Tool Configuration Folder" = "Abrir carpeta de configuración de herramientas";

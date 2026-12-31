@@ -315,9 +315,10 @@ extension LauncherGridView {
             return
         }
 
-        // Case 3: Dragging a 1×1 app at desktop root — separate center 50%×50% merge zone from
+        // Case 3: Dragging an app at desktop root — separate center 50%×50% merge zone from
         // outer edge push-away zone.
         if folderID == nil && isRootApp(id) {
+            let span = rootSpan(for: id)
             let liveTargets = currentRootTargetsForHitTest()
             let mergeHit = liveTargets.first { candidate in
                 candidate.id != id && Self.mergeZoneRect(for: candidate.frame).contains(point)
@@ -347,9 +348,9 @@ extension LauncherGridView {
                 if mergeArmed {
                     updateMergeIndicator(for: mergeHit.frame)
                 } else {
-                    let gridPt = targetGridPoint(forSpan: (1, 1), at: point)
+                    let gridPt = targetGridPoint(forSpan: span, at: point)
                     let origin = dragStartPlacements.first(where: { $0.id == id })
-                    let preview = LauncherGridPlacement(id: id, column: gridPt.column, row: gridPt.row, width: 1, height: 1)
+                    let preview = LauncherGridPlacement(id: id, column: gridPt.column, row: gridPt.row, width: min(rootGridMetrics.columns, span.columns), height: span.rows)
                     updateSlotIndicator(for: preview, unchanged: origin?.column == gridPt.column && origin?.row == gridPt.row)
                 }
                 return
@@ -359,10 +360,10 @@ extension LauncherGridView {
             mergeWork?.cancel()
             mergeArmed = false
             hoverID = nil
-            let gridPt = targetGridPoint(forSpan: (1, 1), at: point)
+            let gridPt = targetGridPoint(forSpan: span, at: point)
             let origin = dragStartPlacements.first(where: { $0.id == id })
             let unchanged = origin?.column == gridPt.column && origin?.row == gridPt.row
-            let preview = LauncherGridPlacement(id: id, column: gridPt.column, row: gridPt.row, width: 1, height: 1)
+            let preview = LauncherGridPlacement(id: id, column: gridPt.column, row: gridPt.row, width: min(rootGridMetrics.columns, span.columns), height: span.rows)
             updateSlotIndicator(for: preview, unchanged: unchanged)
             scheduleLiveReflow(draggedID: id, to: gridPt, fromBase: dragStartPlacements)
             return
@@ -466,7 +467,7 @@ extension LauncherGridView {
             return true
         }
 
-        // Release on desktop root for a 1×1 app (merge vs 2D move).
+        // Release on desktop root for an app (merge vs 2D move).
         if folderID == nil && isRootApp(id) {
             let liveTargets = currentRootTargetsForHitTest()
             let mergeTarget = liveTargets.first { candidate in
@@ -480,7 +481,7 @@ extension LauncherGridView {
                 completeMergeLanding(id: id, targetID: targetID, targetFrame: targetFrame)
                 return true
             }
-            let gridPt = targetGridPoint(forSpan: (1, 1), at: point)
+            let gridPt = targetGridPoint(forSpan: rootSpan(for: id), at: point)
             let cols = rootGridMetrics.columns
             let solved = LauncherGridSolver.solveMove(
                 draggedID: id, to: gridPt, in: dragStartPlacements, columns: cols)

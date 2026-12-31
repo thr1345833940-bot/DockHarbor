@@ -59,3 +59,37 @@ import HarborToolboxKit
         toolbox.shutdown { continuation.resume() }
     }
 }
+
+@MainActor
+@Test func launcherNarrowHeaderAndPinAcrossPages() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let toolbox = HarborToolboxController(root: directory)
+    let controller = LauncherPanelController(catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: LauncherLayoutStore(directory: directory), toolbox: toolbox)
+    // Keep the test's geometry local to this controller.
+    controller.rememberedSize = NSSize(width: 340, height: 300)
+    controller.persistedSize = controller.rememberedSize
+    controller.reload()
+    controller.panel.contentView?.layoutSubtreeIfNeeded()
+    let bounds = try #require(controller.panel.contentView?.bounds)
+    #expect(controller.filterBar.frame.maxX <= bounds.maxX)
+    #expect(controller.tabs.frame.minY >= controller.filterBar.frame.maxY)
+    controller.panel.orderFront(nil)
+    defer { controller.close() }
+    controller.setPinned(true)
+    for segment in [2, 1, 0] {
+        controller.tabs.selectedSegment = segment
+        controller.tabChanged()
+        #expect(controller.isPinned)
+        #expect(!controller.shouldDismissOnResignKey)
+        #expect(controller.panel.level == .floating)
+        #expect(toolbox.isPinned == (segment == 2))
+    }
+    controller.close()
+    #expect(!controller.isPinned)
+    #expect(!toolbox.isPinned)
+    #expect(controller.panel.level == .popUpMenu)
+    await withCheckedContinuation { continuation in toolbox.shutdown { continuation.resume() } }
+}

@@ -10,7 +10,7 @@ extension LauncherPanelController: NSWindowDelegate {
     }
 
     var shouldDismissOnResignKey: Bool {
-        !isTearingDown && !grid.isDragging && menuDepth == 0 && modalDepth == 0
+        !isTearingDown && !isPinned && !grid.isDragging && menuDepth == 0 && modalDepth == 0
             && (!showingToolbox || (toolbox?.isPinned != true && toolbox?.isPresentingModal != true))
     }
 
@@ -52,7 +52,7 @@ extension LauncherPanelController: NSSearchFieldDelegate {
             // Escape backs out one step at a time: clear the search, then close.
             if searchField.stringValue.isEmpty {
                 if folderID != nil { backToDesktop() }
-                else { close() }
+                else if !isPinned { close() }
             } else {
                 searchField.stringValue = ""
                 reload()
@@ -110,9 +110,8 @@ extension LauncherPanelController: NSTableViewDataSource, NSTableViewDelegate {
 
 // MARK: - Cells
 
-/// Draws its own selection so the highlight is a rounded pill like a menu's, and reports itself as
-/// emphasized whatever the first responder is — the search field holds that the whole time, and an
-/// unemphasized grey highlight would read as "this list is not listening".
+/// Draws its own selection so the highlight is a soft macOS HIG frosted pill rather than a harsh
+/// full-width blue bar, and stays readable across the neutral HUD material.
 final class LauncherRowView: NSTableRowView {
     override var isEmphasized: Bool {
         get { true }
@@ -121,8 +120,14 @@ final class LauncherRowView: NSTableRowView {
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 2), xRadius: 6, yRadius: 6).fill()
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let rect = bounds.insetBy(dx: 10, dy: 2)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
+        (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.08)).setFill()
+        path.fill()
+        (isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.08)).setStroke()
+        path.lineWidth = 0.5
+        path.stroke()
     }
 
     /// A group row is drawn as an opaque gradient slab with a rule under it — a source-list look
@@ -139,7 +144,8 @@ final class LauncherAppCell: NSTableCellView {
         let image = NSImageView()
         image.imageScaling = .scaleProportionallyUpOrDown
         let label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 14)
+        label.font = .systemFont(ofSize: 13.5, weight: .regular)
+        label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         imageView = image
         textField = label
@@ -149,13 +155,13 @@ final class LauncherAppCell: NSTableCellView {
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.widthAnchor.constraint(equalToConstant: iconSize),
             image.heightAnchor.constraint(equalToConstant: iconSize),
 
-            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 10),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 11),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -165,7 +171,7 @@ final class LauncherAppCell: NSTableCellView {
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
-            textField?.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+            textField?.textColor = .labelColor
         }
     }
 }
@@ -184,8 +190,8 @@ final class LauncherHeaderCell: NSTableCellView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
         ])
     }
@@ -198,4 +204,3 @@ final class LauncherHeaderCell: NSTableCellView {
         didSet { textField?.textColor = .secondaryLabelColor }
     }
 }
-

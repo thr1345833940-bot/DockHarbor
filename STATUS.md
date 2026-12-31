@@ -188,6 +188,40 @@
 - PATH 文本编辑使用本地草稿，回车、失焦或离开设置页才提交，值未改变不重复写盘。登录 Shell 同步继续复用原流程。detached 保持后续独立监督服务范围。
 - 验证：最终 `make test` **840/840**（777 DockHarbor + 23 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），零编译警告；六语言覆盖、plist lint、git diff --check 通过。固定本地签名 Release 构建、严格签名验证及覆盖安装均成功；安装二进制与构建产物 SHA-256 一致，旧版已备份于本机版本备份目录。LaunchServices 启动新版及诊断确认辅助功能 granted、屏幕录制已授权。未提交、未发布。真实操作验收仍待用户，重点为试跑纠错/停止、固定与搜索 Esc、PATH 编辑，以及键盘锁和鼠标硬件兼容。
 
+## 启动器 macOS HIG 视觉重构与桌面 Phase 2 增强（2026-12-31）
+
+- **视觉壳体与信息架构重组**（`UI/LauncherPanelController.swift`、`UI/LauncherPanelControls.swift`、`UI/LauncherPanelController+Table.swift`、`Windowing/LauncherPanel.swift`）：
+  - 主面板材质升级为中性 `.hudWindow`、`22pt` 圆角与 `0.5pt` 内高光，默认尺寸调整为 `740 × 624pt`。
+  - **顶部第一行**：全宽搜索框（`36pt`）+ 全局 `📌 Pin` 按钮（升级为 `LauncherPanelController.isPinned`，跨 3 个 Tab 生效并与 `HarborToolboxController` 双向同步，保留 `ToolboxLauncherTests` 既有契约）+ 统一 `···` 菜单（移除独立齿轮按钮，将 `Settings…` 统一收至 `···` 底部并由 `LauncherPanel` 拦截 `⌘,`）。
+  - **顶部第二行**：左侧替换为无蓝底的中性磨砂 `LauncherSegmentedControl`（桌面 / 所有应用 / 工具箱）；右侧在桌面 Tab 为纯文字下划线范围筛选（`LauncherFilterPill`：全部 / 个人收藏 / 最近使用的应用），在所有应用 Tab 显示应用计数。
+  - **内容区与单行底栏**：滚动区底部叠加 `22pt` 非交互渐隐遮罩（`LauncherScrollFadeView`）；`All Apps` 选中行由实心蓝改为柔和磨砂高亮（`LauncherRowView`）；底部压缩为 `44pt` 单行底栏，左侧为 `📁 Applications · N`，右侧采用零私有 API 的稳妥组合——独立 `Sleep` 月亮按钮 + `1×14pt` 分割线 + 向上弹出的电源菜单（`Sleep`、`Log Out…`、分割线、`Restart…`、`Shut Down…`）。
+- **桌面大文件夹、三档密度、`2×2` 无卡片大图标与一键整理**（`Model/LauncherLayout.swift`、`UI/LauncherGridView.swift`、`UI/LauncherGridTileViews.swift`、`UI/LauncherPanelController+DesktopActions.swift`）：
+  - 大文件夹卡片改用 `20pt` 圆角毛玻璃容器，标题移至卡片外底部与相邻应用基线对齐；`2×2` 内 `≤ 4` 个应用居中排布 `2×2` 缩略图，`> 4` 个应用排布 `3×3` 直启网格。
+  - 新增 `LauncherGridDensity` 三档网格密度（宽松 6 列 / 标准 7 列 / 紧凑 8 列），持久化至 `UserDefaults`（`launcherGridDensity`），可在桌面 `···` 菜单切换并带平滑过渡。
+  - `LauncherApplication` 新增向后兼容的可选字段 `isLarge: Bool?`，`LauncherItem.span` 返回 `(2, 2)`，支持在根桌面右键切换 `2×2` 无卡片等比大图标（复用 `LauncherGridSolver.solveResize` 局部推开邻近项，悬停才显示微弱底框；移入或合并进文件夹时自动清除 `isLarge`）。
+  - 桌面 `···` 菜单新增 4 种自动整理（紧凑补洞、大块与文件夹优先、按名称 A–Z、按最近使用），整理前记录 `(items, positions, gridColumns)` 内存快照并通过底部 `LauncherUndoToastView` 提供 4 秒一键撤销。
+- **工具箱视觉统一与双箭头修复**（`Sources/HarborToolboxKit/UI/ToolboxPanelView.swift`）：
+  - 内置开关升级为 macOS 控制中心风格（中性磨砂卡片 + 开启态 `#0A84FF` 圆形蓝底白标）；选项菜单使用 `.menuIndicator(.hidden)` + `ellipsis` 修复双箭头（`∨ ⌄`）缺陷；移除工具箱内重复的 Pin 与配置目录按钮，筛选改为纯文字 `All / ● Running`，空 CLI 列表改为居中磨砂卡片。
+- **6 语言本地化同步与校验**（`Resources/{en,zh-Hans,zh-Hant,ja,ko,es}.lproj/Localizable.strings`）：
+  - 使用仓库自带 `LocalizationScanner.swift` 扫描校验，移除 3 条已废弃旧键（`Desktop Options`、`Keep toolbox open`、`Open Applications Folder`），补齐 20 条新增词条并按各语种 macOS 桌面工具习惯地道本地化（如繁中 `格線密度` / `還原` / `依名稱排序`、日语 `ゆったり · 6列` / `空きを詰めて整列` / `取り消す`、韩语 `여유롭게 · 6열` / `빈 공간 없이 정렬` / `실행 취소`、西语 `Compactar espacios` / `Deshacer`）。
+  - 6 套 `Localizable.strings` 均通过 `plutil -lint`，且官方扫描器核验 `MISSING = 0`、`ORPHANS = 0`、全语种键集严格一致。
+- 初次独立复审发现跨模块访问导致编译失败、撤销覆盖后续编辑、大图标拖拽尺寸不一致、窄窗口筛选栏越界、图标预热尺寸失配，以及原有文件夹测试依赖旧的视图层级。
+
+## 启动器 UI 复审收尾（2026-12-31）
+
+- 工具箱公开打开配置目录操作，主程序不直接访问模块内部路径；设置页也复用同一操作。
+- 自动整理仅在实际保存产生变化后提供撤销；后续成功的布局修改立即使旧撤销失效，回调再核对整理后的布局，避免覆盖重命名、拖拽、目录同步或布局导入。
+- 根桌面 2×2 应用拖拽的预览、右边界和落点均使用实际 span。保留旧 JSON 兼容并在布局规范化时清除文件夹内的大图标属性。
+- 根据实际顶部控件宽度切换单行或双行筛选布局，隐藏筛选不再参与其他页面的横向布局。分段按钮同步选中状态。
+- 普通图标及缩略图统一复用 56pt 预热栅格，大图标使用有界的高分辨率栅格；不同显示尺寸通过图像副本调整。切换密度复用普通图标及紧凑文件夹视图，复杂卡片必要时重建内容并沿用重排位置动画。
+- 修复 4 项受新文件夹卡片层级影响的旧测试，新增 5 项回归测试，覆盖布局 JSON、密度与视图复用、自动整理撤销、2×2 拖拽、窄窗口及跨 Tab Pin。全量 `make test` **845/845**（782 DockHarbor + 23 HarborToolboxKit + 26 DockPrefsKit + 14 TrashKit），无编译警告。六语言键集与覆盖检查、Info.plist 和 strings lint、`git diff --check` 均通过。
+- Release 按原固定本地签名构建，严格签名检查和 designated requirement 比对通过。覆盖安装至本机既有安装路径，旧版移入本机版本备份目录，新旧构建与安装的二进制校验确认安装产物一致。通过 LaunchServices 启动新版后诊断确认辅助功能 granted、屏幕录制已授权。实际操作的动画流畅性、窄屏六语言可读性以及长周期 CPU/内存待实机验收。
+
 ### 接续与验收
 
-从项目根运行 `make test` 复验当前测试基线。下一轮实机验收从启动器「工具箱」进入，检查 CLI 试跑失败后修改重试、Pin 与 Esc、PATH 失焦保存及输入工具解锁。跨重启 detached 托管与网格小组件仍为后续工作。
+当前工作区为本轮 UI 重构及审查修复，尚未提交。项目根运行 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 可复验 845 项测试。下一步使用已安装版本验收大图标拖拽、自动整理撤销、密度切换、窄窗口与跨页面固定，随后按共享提交规范收口。
+
+## 本地版本收尾（2026-12-31）
+
+- 完成启动器与工具箱界面迭代、布局和交互回归修复，修正离散滚轮耦合增量重复取反。新增 TOOLBOX-ROADMAP.md，整理工具箱候选能力、实现边界及验收顺序。
+- 全量 make test 845/845 通过，无编译警告。固定签名 Release 已覆盖本机安装，辅助功能与屏幕录制授权保留。鼠标与触控板的实际滚动体验仍需设备验证。

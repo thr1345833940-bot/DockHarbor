@@ -102,7 +102,6 @@
 "Denied" = "已拒絕";
 "Design" = "設計";
 "Desktop" = "桌面";
-"Desktop Options" = "桌面選項";
 "Detecting full screen needs Accessibility." = "檢測全螢幕應用需要輔助功能權限。";
 "Developed by %@" = "由 %@ 開發";
 "Developer Tools" = "開發者工具";
@@ -277,7 +276,6 @@
 "Opacity" = "不透明度";
 "Opaque" = "不透明";
 "Open" = "開啟";
-"Open Applications Folder" = "開啟“應用程式”資料夾";
 "Open Calendar" = "開啟日曆";
 "Open Folder" = "開啟資料夾";
 "Open Privacy Settings" = "開啟隱私設定";
@@ -595,7 +593,6 @@
 "Input permission…" = "輸入權限…";
 "Invalid tool configuration" = "工具設定無效";
 "Invalid working directory" = "工作目錄無效";
-"Keep toolbox open" = "保持工具箱開啟";
 "Keyboard cleaning lock" = "鍵盤清潔鎖";
 "Keyboard locked — click to unlock" = "鍵盤已鎖定 · 點擊解鎖";
 "Move down" = "下移";
@@ -663,3 +660,25 @@
 "Hidden tools can still be found by search or used with assigned shortcuts." = "未加入面板的工具仍可透過搜尋或已指定的快速鍵使用。";
 "Pin tools in Toolbox settings or search to use them." = "在工具箱設定中勾選工具，或直接搜尋使用。";
 "Stop" = "停止";
+
+/* Launcher HIG redesign & desktop grid enhancements */
+"Grid Density" = "格線密度";
+"Relaxed · 6 Columns" = "寬鬆 · 6 欄";
+"Standard · 7 Columns" = "標準 · 7 欄";
+"Compact · 8 Columns" = "緊湊 · 8 欄";
+"Auto-Arrange Desktop" = "自動整理桌面";
+"Compact Pack" = "緊密排列";
+"Large Icons & Folders First" = "大圖示與資料夾優先";
+"Sort by Name (A–Z)" = "依名稱排序（A–Z）";
+"Sort by Recent Apps" = "依最近使用排序";
+"Desktop compacted" = "已緊密排列桌面";
+"Sorted with large blocks first" = "已依大圖示與資料夾優先排序";
+"Sorted by name" = "已依名稱排序";
+"Sorted by recent usage" = "已依最近使用排序";
+"Undo" = "還原";
+"Enlarge Icon (2×2)" = "放大圖示（2×2）";
+"Standard Icon Size (1×1)" = "恢復標準圖示（1×1）";
+"Keep panel open" = "固定面板不自動關閉";
+"Unpin panel" = "取消固定面板";
+"Power Options" = "電源選項";
+"Open Tool Configuration Folder" = "開啟工具設定資料夾";

@@ -303,6 +303,6 @@ final class AppCatalogService {
             guard let url = entry.url else { return nil }
             return (url, entry.bundleID.map { "app:\($0)" })
         }
-        IconService.shared.preheat(entries: iconEntries, pointSize: 48, scale: scale)
+        IconService.shared.preheat(entries: iconEntries, pointSize: LauncherGridDensity.iconRasterSize, scale: scale)
     }
 }

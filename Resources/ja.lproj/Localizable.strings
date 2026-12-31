@@ -102,7 +102,6 @@
 "Denied" = "拒否";
 "Design" = "デザイン";
 "Desktop" = "デスクトップ";
-"Desktop Options" = "デスクトップのオプション";
 "Detecting full screen needs Accessibility." = "フルスクリーンの検出にはアクセシビリティの許可が必要です。";
 "Developed by %@" = "開発：%@";
 "Developer Tools" = "開発ツール";
@@ -277,7 +276,6 @@
 "Opacity" = "不透明度";
 "Opaque" = "不透明";
 "Open" = "開く";
-"Open Applications Folder" = "アプリケーションフォルダを開く";
 "Open Calendar" = "カレンダーを開く";
 "Open Folder" = "フォルダを開く";
 "Open Privacy Settings" = "プライバシー設定を開く";
@@ -595,7 +593,6 @@
 "Input permission…" = "入力の権限…";
 "Invalid tool configuration" = "ツール設定が無効です";
 "Invalid working directory" = "作業ディレクトリが無効です";
-"Keep toolbox open" = "ツールボックスを開いたままにする";
 "Keyboard cleaning lock" = "キーボード清掃ロック";
 "Keyboard locked — click to unlock" = "キーボードをロック中・クリックで解除";
 "Move down" = "下に移動";
@@ -663,3 +660,25 @@
 "Hidden tools can still be found by search or used with assigned shortcuts." = "非表示のツールも検索や割り当て済みのショートカットで使えます。";
 "Pin tools in Toolbox settings or search to use them." = "ツールボックス設定で固定するか、検索して使えます。";
 "Stop" = "停止";
+
+/* Launcher HIG redesign & desktop grid enhancements */
+"Grid Density" = "グリッド密度";
+"Relaxed · 6 Columns" = "ゆったり · 6列";
+"Standard · 7 Columns" = "標準 · 7列";
+"Compact · 8 Columns" = "コンパクト · 8列";
+"Auto-Arrange Desktop" = "デスクトップを自動整理";
+"Compact Pack" = "空きを詰めて整列";
+"Large Icons & Folders First" = "大アイコン・フォルダを先頭に";
+"Sort by Name (A–Z)" = "名前順に並べ替え（A–Z）";
+"Sort by Recent Apps" = "最近使った順に並べ替え";
+"Desktop compacted" = "空きを詰めて整列しました";
+"Sorted with large blocks first" = "大アイコンとフォルダを先頭に並べ替えました";
+"Sorted by name" = "名前順に並べ替えました";
+"Sorted by recent usage" = "最近使った順に並べ替えました";
+"Undo" = "取り消す";
+"Enlarge Icon (2×2)" = "アイコンを拡大（2×2）";
+"Standard Icon Size (1×1)" = "標準サイズに戻す（1×1）";
+"Keep panel open" = "パネルを開いたまま固定";
+"Unpin panel" = "パネルの固定を解除";
+"Power Options" = "電源オプション";
+"Open Tool Configuration Folder" = "ツール設定フォルダを開く";

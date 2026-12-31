@@ -9,6 +9,13 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     return entry
 }
 
+@MainActor
+private func launcherTileButtons(in view: NSView?) -> [NSButton] {
+    guard let view else { return [] }
+    if let button = view as? NSButton { return [button] }
+    return view.subviews.flatMap { launcherTileButtons(in: $0) }
+}
+
 @Test func mixedLauncherGridHasNoOverlapsAtDifferentWidths() {
     let apps = (0..<14).map { LauncherApplication(launcherEntry("App\($0)")) }
     var items = apps.map(LauncherItem.app)
@@ -384,7 +391,7 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
 
     let tile = grid.subviews.first
     #expect(tile != nil)
-    let buttons = tile?.subviews.compactMap { $0 as? NSButton } ?? []
+    let buttons = launcherTileButtons(in: tile)
     // 3 icon-only direct launch buttons + 1 title button
     #expect(buttons.count == 4)
     let directButtons = buttons.filter { $0.imagePosition == .imageOnly }
@@ -406,7 +413,7 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     // <= 9 apps: all 9 slots are direct launch icon-only buttons + 1 title button.
     let nineFolder = LauncherFolder(title: "Nine", style: .large2x2, apps: Array(apps.prefix(9)))
     grid.configure(items: [.folder(nineFolder)], catalog: entries, folderID: nil, width: 720, height: 380)
-    let nineButtons = grid.subviews.first?.subviews.compactMap { $0 as? NSButton } ?? []
+    let nineButtons = launcherTileButtons(in: grid.subviews.first)
     let nineDirect = nineButtons.filter { $0.imagePosition == .imageOnly }
     #expect(nineDirect.count == 9)
     #expect(nineDirect.map(\.toolTip) == (1...9).map { "App\($0)" })
@@ -415,7 +422,7 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     // > 9 apps: first 8 slots are direct launch buttons, 9th slot is 2x2 mini-preview to open folder.
     let elevenFolder = LauncherFolder(id: nineFolder.id, title: "Eleven", style: .large2x2, apps: apps)
     grid.configure(items: [.folder(elevenFolder)], catalog: entries, folderID: nil, width: 720, height: 380)
-    let elevenButtons = grid.subviews.first?.subviews.compactMap { $0 as? NSButton } ?? []
+    let elevenButtons = launcherTileButtons(in: grid.subviews.first)
     let elevenIcons = elevenButtons.filter { $0.imagePosition == .imageOnly }
     #expect(elevenIcons.count == 9)
     #expect(elevenIcons.prefix(8).map(\.toolTip) == (1...8).map { "App\($0)" })
@@ -438,13 +445,13 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     grid.configure(items: [.folder(medium)], catalog: entries, folderID: nil, width: 720, height: 380)
     let mediumView = grid.subviews.first
     #expect(mediumView !== smallView)
-    #expect(mediumView?.subviews.compactMap { $0 as? NSButton }.filter { $0.imagePosition == .imageOnly }.count == 3)
+    #expect(launcherTileButtons(in: mediumView).filter { $0.imagePosition == .imageOnly }.count == 3)
 
     let large = LauncherFolder(id: folderID, title: "Box", style: .large2x2, apps: apps)
     grid.configure(items: [.folder(large)], catalog: entries, folderID: nil, width: 720, height: 380)
     let largeView = grid.subviews.first
     #expect(largeView !== mediumView)
-    #expect(largeView?.subviews.compactMap { $0 as? NSButton }.filter { $0.imagePosition == .imageOnly }.count == 4)
+    #expect(launcherTileButtons(in: largeView).filter { $0.imagePosition == .imageOnly }.count == 4)
 }
 
 @Test func mergeZoneRectCoversExactCenterFiftyPercent() {
@@ -496,7 +503,7 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     let tileA = try #require(grid.subviews.first)
     sendLauncherDrag(window: window, grid: grid,
         from: NSPoint(x: tileA.frame.midX, y: tileA.frame.midY),
-        to: NSPoint(x: tileA.frame.midX, y: tileA.frame.midY + 94))
+        to: NSPoint(x: tileA.frame.midX, y: tileA.frame.midY + grid.rootGridMetrics.cell))
     grid.cancelDrag()
     try #require(drops.count == 1)
     #expect(LauncherLayoutStore(directory: root).layout.positions[apps[0].id] == LauncherGridPoint(column: 0, row: 1))
@@ -508,11 +515,11 @@ private func launcherEntry(_ name: String, root: String = "/Applications", bundl
     // Drag medium2x1 folder from one of its child icon buttons down to row 1.
     drops.removeAll()
     let folderTile = try #require(grid.subviews.first(where: { $0.subviews.count > 1 && $0.frame.width > 150 }))
-    let childButton = try #require(folderTile.subviews.first)
+    let childButton = try #require(launcherTileButtons(in: folderTile).first { $0.imagePosition == .imageOnly })
     let childCenter = grid.convert(NSPoint(x: childButton.bounds.midX, y: childButton.bounds.midY), from: childButton)
     sendLauncherDrag(window: window, grid: grid,
         from: childCenter,
-        to: NSPoint(x: childCenter.x, y: childCenter.y + 94))
+        to: NSPoint(x: childCenter.x, y: childCenter.y + grid.rootGridMetrics.cell))
     grid.cancelDrag()
     try #require(drops.count == 1)
     #expect(drops[0].0 == folder.id)
@@ -565,12 +572,14 @@ private func sendLauncherDrag(window: NSWindow, grid: LauncherGridView, from gri
         grid.configure(items: items, catalog: entries, folderID: nil, width: 520, height: 420,
                        positions: [folder.id: LauncherGridPoint(column: 2, row: 0)], savedColumns: 5)
         let tile = try #require(grid.subviews.first)
-        let button = tile.subviews[corner]
+        let buttons = launcherTileButtons(in: tile).filter { $0.imagePosition == .imageOnly }
+        try #require(buttons.indices.contains(corner))
+        let button = buttons[corner]
         let center = grid.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
         var drops: [LauncherGridView.Drop] = []
         grid.onDrop = { _, drop in drops.append(drop) }
         sendLauncherDrag(window: window, grid: grid, from: center,
-                         to: NSPoint(x: center.x, y: center.y + 94))
+                         to: NSPoint(x: center.x, y: center.y + grid.rootGridMetrics.cell))
         grid.cancelDrag()
         try #require(drops.count == 1)
         #expect(drops[0].gridTarget == LauncherGridPoint(column: 2, row: 1))
@@ -741,4 +750,109 @@ private func sendLauncherDrag(window: NSWindow, grid: LauncherGridView, from gri
     #expect(grid.hasScrollableFolderPopup)
     #expect(grid.currentFolderPopupFrame.height <= floor(520 * 0.76))
     #expect(grid.frame.height == desktopHeight)
+}
+
+@MainActor
+@Test func largeAppLayoutCompatibleWithOldJSONAndFolderMembership() throws {
+    let entry = launcherEntry("A")
+    let app = LauncherApplication(entry)
+    let old = LauncherLayout(items: [.app(app)])
+    let oldData = try JSONEncoder().encode(old)
+    #expect(!String(decoding: oldData, as: UTF8.self).contains("isLarge"))
+    var layout = try LauncherLayoutStore.decode(oldData)
+    #expect(layout.items[0].span.columns == 1)
+    layout.setAppLarge(app.id, large: true)
+    #expect(layout.items[0].span.columns == 2)
+    #expect(layout.items[0].span.rows == 2)
+    layout = try LauncherLayoutStore.decode(JSONEncoder().encode(layout))
+    let folder = LauncherFolder(title: "Group", apps: [])
+    layout.items.append(.folder(folder))
+    let large = try #require(layout.applications.first)
+    layout.moveApp(large, to: folder.id)
+    #expect(layout.applications.first?.isLarge == nil)
+    layout.dissolve(folder.id)
+    #expect(layout.items[0].span.columns == 1)
+}
+
+@MainActor
+@Test func densityChangeReusesStandardTilesAndFitsWidth() throws {
+    let entries = (0..<12).map { launcherEntry("App\($0)") }
+    let items = entries.map { LauncherItem.app(LauncherApplication($0)) }
+    let grid = LauncherGridView(frame: .zero)
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 740, height: 380, density: .standard)
+    let tile = try #require(grid.rootTileViews[items[0].id] as? LauncherGridButton)
+    #expect(grid.currentColumns == 7)
+    for density in LauncherGridDensity.allCases {
+        grid.configure(items: items, catalog: entries, folderID: nil, width: 740, height: 380, density: density)
+        #expect(grid.currentColumns == density.columns)
+        #expect(grid.rootTileViews[items[0].id] === tile)
+        #expect(tile.image?.size.width == density.iconSize)
+        #expect(grid.rootTargets.allSatisfy { $0.frame.maxX <= 740 })
+    }
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 340, height: 380, density: .compact)
+    #expect(grid.currentColumns < 8)
+    #expect(grid.rootTargets.allSatisfy { $0.frame.maxX <= 340 })
+}
+
+@MainActor
+@Test func autoArrangeUndoRestoresOrderWithoutOverwritingLaterChanges() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LauncherLayoutStore(directory: directory)
+    let folder = LauncherFolder(title: "Zulu", apps: [])
+    let app = LauncherApplication(launcherEntry("Alpha"))
+    let initial = LauncherLayout(items: [.folder(folder), .app(app)])
+    try store.save(initial)
+    let controller = LauncherPanelController(catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)), layoutStore: store)
+    controller.arrangeDesktop(.nameAscending)
+    #expect(store.layout.items.first?.id == app.id)
+    #expect(!controller.undoToast.isHidden)
+    let undo = try #require(launcherTileButtons(in: controller.undoToast).first)
+    undo.performClick(nil)
+    #expect(store.layout == initial)
+    controller.arrangeDesktop(.nameAscending)
+    controller.editLayout { layout in
+        var renamed = folder
+        renamed.title = "Edited"
+        layout.updateFolder(renamed)
+    }
+    #expect(controller.undoToast.isHidden)
+    undo.performClick(nil)
+    #expect(store.layout.items.contains { item in
+        if case .folder(let value) = item { return value.title == "Edited" }
+        return false
+    })
+}
+
+@MainActor
+@Test func largeAppDragPreviewMatchesTwoCellLandingAtRightEdge() throws {
+    let entry = launcherEntry("Large")
+    var app = LauncherApplication(entry)
+    app.isLarge = true
+    let grid = LauncherGridView(frame: NSRect(x: 0, y: 0, width: 740, height: 470))
+    let window = NSWindow(contentRect: grid.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = grid
+    grid.configure(items: [.app(app)], catalog: [entry], folderID: nil, width: 740, height: 470)
+    let tile = try #require(grid.rootTileViews[app.id])
+    let start = NSPoint(x: tile.frame.minX + 30, y: tile.frame.minY + 30)
+    let end = NSPoint(x: 720, y: start.y)
+    func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: grid.convert(point, to: nil),
+            modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+    grid.start(app.id, event: try event(.leftMouseDown, at: start))
+    grid.drag(app.id, event: try event(.leftMouseDragged, at: end))
+    defer { grid.cancelDrag() }
+    let indicator = try #require(grid.indicator)
+    #expect(indicator.frame.width == grid.rootGridMetrics.cell * 2 - grid.spacing)
+    var drop: LauncherGridView.Drop?
+    grid.onDrop = { _, result in drop = result }
+    _ = grid.finish(app.id, event: try event(.leftMouseUp, at: end))
+    let finalDrop = try #require(drop)
+    let placement = try #require(finalDrop.solvedPlacements?.first)
+    #expect(finalDrop.gridTarget?.column == placement.column)
+    #expect(placement.column == grid.currentColumns - 2)
+    #expect(placement.width == 2 && placement.height == 2)
 }

@@ -4,29 +4,20 @@ import UniformTypeIdentifiers
 import TrashKit
 import HarborToolboxKit
 
-/// The launcher popup: a search field, a grouped list of apps, and a way into the Applications
-/// folder. The Start button's menu.
-///
-/// It was an `NSMenu` until it needed a search field (§5.15). A menu runs its own event-tracking
-/// loop and keeps the keyboard for itself, so no view inside one can be the first responder; the
-/// only way to let the user type is to own the window. What that costs is edge-aware placement and
-/// keyboard navigation, both of which are written out below and neither of which is large.
+/// The launcher popup: a search field, a grouped list of apps, a customizable desktop grid,
+/// and the optional toolbox panel.
 @MainActor
 final class LauncherPanelController: NSObject, ObservableObject {
-    /// Wide enough for a long app name at 14pt without turning into a file browser.
     private static let width: CGFloat = 740
     private static let rowHeight: CGFloat = 40
     private static let headerHeight: CGFloat = 28
     static let iconSize: CGFloat = 28
-    private static let searchHeight: CGFloat = 30
-    private static let footerHeight: CGFloat = 34
-    /// The row of power buttons above the footer.
-    private static let powerHeight: CGFloat = 34
-    private static let padding: CGFloat = 8
+    private static let searchHeight: CGFloat = 36
+    private static let footerHeight: CGFloat = 44
+    private static let horizontalInset: CGFloat = 16
     /// Clear of the bar, in the way the system's own menus stand clear of the menu bar.
     private static let gap: CGFloat = 6
     private static let screenMargin: CGFloat = 8
-    private static let emptyHeight: CGFloat = 64
     /// A click on the launcher button that arrives just after the panel lost key is the *same*
     /// click that dismissed it, and must not reopen what it just closed.
     private static let reopenGuard: TimeInterval = 0.25
@@ -36,8 +27,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
     var source: AppsMenuSource = .allApps
     /// Whether All Apps also lists settings panes, folders and the power actions.
     var showsSystemItems = true
-    /// The settings button's action. With the menu-bar icon hidden this is the only way in, so it
-    /// lives here rather than behind a right-click.
+    /// The settings action, reachable via the unified `···` menu and `⌘,`.
     var onShowSettings: (() -> Void)?
 
     let catalog: AppCatalogService
@@ -45,18 +35,17 @@ final class LauncherPanelController: NSObject, ObservableObject {
 
     let panel = LauncherPanel()
     let searchField = NSSearchField()
-    let settingsButton = NSButton()
+    let pinButton = NSButton()
+    let viewOptions = NSButton()
     let scrollView = LauncherDesktopScrollView()
+    let scrollFade = LauncherScrollFadeView()
+    let undoToast = LauncherUndoToastView()
     let tableView = LauncherCatalogTable()
     let grid = LauncherGridView()
-    let tabs = NSSegmentedControl(labels: [String(localized: "Launcher Desktop"), String(localized: "All Apps")],
-                                          trackingMode: .selectOne, target: nil, action: nil)
+    let tabs = LauncherSegmentedControl(labels: [String(localized: "Launcher Desktop"), String(localized: "All Apps")])
     let filterBar = NSStackView()
+    let allAppsCountLabel = NSTextField(labelWithString: "")
     var filterButtons: [(filter: DesktopFilter, button: LauncherFilterPill)] = []
-    var filterBarHeight: NSLayoutConstraint?
-    var filterBarTop: NSLayoutConstraint?
-    let viewOptions = NSButton()
-    let folderBackButton = NSButton()
     let layoutStore: LauncherLayoutStore
     enum Page: Int { case desktop, allApps, toolbox }
     var page: Page = .desktop
@@ -67,6 +56,8 @@ final class LauncherPanelController: NSObject, ObservableObject {
     let toolbox: HarborToolboxController?
     private var toolboxView: NSView?
     var showingToolbox: Bool { page == .toolbox && toolbox != nil }
+    var isPinned = false
+    var gridDensity: LauncherGridDensity = .standard
     var desktopFilter: DesktopFilter = .all
     var displayedDesktopItems: [LauncherItem] = []
     var displayedDesktopCatalog: [CatalogEntry] = []
@@ -77,16 +68,27 @@ final class LauncherPanelController: NSObject, ObservableObject {
     var pendingCatalog = false
     var isLayingOut = false
     var listSource: AppsMenuSource = .allApps
-    var rememberedSize = NSSize(width: 740, height: 550)
-    var persistedSize = NSSize(width: 740, height: 550)
+    var rememberedSize = NSSize(width: 740, height: 624)
+    var persistedSize = NSSize(width: 740, height: 624)
     @Published var centerPanel = false
     @Published private(set) var extraScanPaths: [String] = []
+    let footerContainer = NSView()
     let footerButton = NSButton()
+    let footerCountLabel = NSTextField(labelWithString: "")
     let powerBar = NSStackView()
+    let powerMenuButton = NSButton()
     let power = PowerService()
-    /// Collapsed to nothing rather than merely hidden, so the panel loses the height too.
-    var powerBarHeight: NSLayoutConstraint?
-    private var footerHeight: NSLayoutConstraint?
+    private let topSeparator = LauncherHairlineView()
+    private let bottomSeparator = LauncherHairlineView()
+    private let borderOverlay = LauncherPanelBorderView(cornerRadius: 22)
+    private var footerHeightConstraint: NSLayoutConstraint?
+    private var headerInlineConstraints: [NSLayoutConstraint] = []
+    private var headerStackedConstraints: [NSLayoutConstraint] = []
+    private var headerCountConstraints: [NSLayoutConstraint] = []
+    private var headerHiddenConstraints: [NSLayoutConstraint] = []
+    private enum HeaderFilterLayout { case inline, stacked, hidden }
+    private var headerFilterLayout = HeaderFilterLayout.inline
+    private var headerShowsCount = false
     let emptyLabel = NSTextField(labelWithString: "")
 
     enum DesktopFilter: Equatable {
@@ -120,13 +122,24 @@ final class LauncherPanelController: NSObject, ObservableObject {
         self.layoutStore = layoutStore
         self.catalog = catalog
         self.recents = recents
+        if let rawDensity = UserDefaults.standard.string(forKey: "launcherGridDensity"),
+           let savedDensity = LauncherGridDensity(rawValue: rawDensity) {
+            self.gridDensity = savedDensity
+        }
         super.init()
         buildPanel()
+        panel.onOpenSettings = { [weak self] in
+            self?.showSettings()
+            return true
+        }
         if let toolbox {
             tabs.segmentCount = 3
             tabs.setLabel(String(localized: "Toolbox"), forSegment: 2)
             toolbox.onPinChanged = { [weak self] pinned in
-                self?.panel.level = pinned ? .floating : .popUpMenu
+                guard let self else { return }
+                self.isPinned = pinned
+                self.panel.level = pinned ? .floating : .popUpMenu
+                self.syncPinButton()
             }
             panel.onCancel = { [weak self] in
                 guard let self, self.showingToolbox, self.toolbox?.isPresentingModal != true else { return false }
@@ -222,17 +235,49 @@ final class LauncherPanelController: NSObject, ObservableObject {
         } else if !searchField.stringValue.isEmpty {
             searchField.stringValue = ""
             toolbox?.query = ""
-        } else if toolbox?.isPinned != true {
+        } else if !isPinned && toolbox?.isPinned != true {
             close()
         }
         return true
+    }
+
+    func setPinned(_ pinned: Bool) {
+        isPinned = pinned
+        panel.level = pinned ? .floating : .popUpMenu
+        syncPinButton()
+        if showingToolbox {
+            toolbox?.setPinned(pinned)
+        }
+    }
+
+    @objc private func togglePin() {
+        setPinned(!isPinned)
+    }
+
+    func syncPinButton() {
+        let symbol = isPinned ? "pin.fill" : "pin"
+        pinButton.image = NSImage(
+            systemSymbolName: symbol,
+            accessibilityDescription: String(localized: "Keep panel open"))?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
+        pinButton.contentTintColor = isPinned ? .systemBlue : NSColor.labelColor.withAlphaComponent(0.65)
+        pinButton.layer?.backgroundColor = isPinned
+            ? NSColor.systemBlue.withAlphaComponent(0.16).cgColor
+            : NSColor.clear.cgColor
+        pinButton.toolTip = isPinned
+            ? String(localized: "Unpin panel")
+            : String(localized: "Keep panel open")
     }
 
     func close(didLaunch: Bool = false) {
         guard panel.isVisible else { return }
         persistPanelSizeIfNeeded()
         isTearingDown = true
+        undoToast.dismiss()
         toolbox?.setPanelVisible(false)
+        isPinned = false
+        panel.level = .popUpMenu
+        syncPinButton()
         grid.cancelDrag()
         panel.orderOut(nil)
         isTearingDown = false
@@ -282,9 +327,8 @@ final class LauncherPanelController: NSObject, ObservableObject {
         case .allApps:
             guard showsSystemItems else { return catalog.entries }
             var all = catalog.entries + SystemCatalog.settingsPanes() + SystemCatalog.folders()
-            // The power actions have a row of buttons of their own, permanently on screen, so a
-            // section for them as well would be the same four things twice. They still answer to
-            // what you type: "restart" should find Restart whether or not you can see it.
+            // The power actions live in the footer bar, so a permanent list section would duplicate
+            // them. They still answer to search queries like "restart".
             if !searchField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
                 all += SystemCatalog.power()
             }
@@ -342,26 +386,41 @@ final class LauncherPanelController: NSObject, ObservableObject {
         let searchActive = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         tabs.selectedSegment = page.rawValue
         toolboxView?.isHidden = !showingToolbox
+
+        // Preserve global pin across tab switches while keeping toolbox's internal visibility synced.
+        let preservedPin = isPinned
         toolbox?.setPanelVisible(showingToolbox && panel.isVisible)
+        if showingToolbox && panel.isVisible && preservedPin {
+            toolbox?.setPinned(true)
+        } else if !showingToolbox && panel.isVisible && preservedPin != isPinned {
+            isPinned = preservedPin
+            panel.level = preservedPin ? .floating : .popUpMenu
+            syncPinButton()
+        }
+
+        viewOptions.isHidden = false
         if showingToolbox {
             toolbox?.query = searchField.stringValue
             searchField.placeholderString = String(localized: "Search Toolbox")
-            viewOptions.isHidden = true
-            folderBackButton.isHidden = true
             filterBar.isHidden = true
-            filterBarHeight?.constant = 0
-            filterBarTop?.constant = 0
+            allAppsCountLabel.isHidden = true
             powerBar.isHidden = true
-            powerBarHeight?.constant = 0
-            footerButton.isHidden = true
-            footerHeight?.constant = 0
+            footerContainer.isHidden = true
+            bottomSeparator.isHidden = true
+            footerHeightConstraint?.constant = 0
             scrollView.isHidden = true
+            scrollFade.isHidden = true
             emptyLabel.isHidden = true
             layoutPanel()
             return
         }
-        footerButton.isHidden = false
-        footerHeight?.constant = Self.footerHeight
+
+        footerContainer.isHidden = false
+        bottomSeparator.isHidden = false
+        footerHeightConstraint?.constant = Self.footerHeight
+        powerBar.isHidden = !showsSystemItems
+        scrollFade.isHidden = false
+
         let filterSource: AppsMenuSource = switch desktopFilter {
         case .all: .allApps
         case .favorites: .favorites
@@ -369,18 +428,13 @@ final class LauncherPanelController: NSObject, ObservableObject {
         }
         let placeholderSource = desktopSelected ? filterSource : listSource
         searchField.placeholderString = String(localized: "Search \(placeholderSource.title)")
-        powerBar.isHidden = !showsSystemItems
-        powerBarHeight?.constant = showsSystemItems ? Self.powerHeight : 0
+
         let layout = layoutStore.layout
-        viewOptions.isHidden = false
         let showFilterBar = showingDesktop
         filterBar.isHidden = !showFilterBar
-        filterBarHeight?.constant = showFilterBar ? 26 : 0
-        filterBarTop?.constant = showFilterBar ? 6 : 0
+        allAppsCountLabel.isHidden = showFilterBar
         syncFilterButtons()
         if desktopFilter != .all { folderID = nil }
-        // Folder title & close affordance now live inside the One UI pop-up header itself.
-        folderBackButton.isHidden = true
         if let id = folderID, case .folder? = layout.items.first(where: { $0.id == id }) {
             // Keep folderID valid.
         } else { folderID = nil }
@@ -401,6 +455,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
             let display = computeDesktopDisplay()
             displayedDesktopItems = display.items
             displayedDesktopCatalog = display.catalog
+            footerCountLabel.stringValue = "· \(displayedDesktopItems.count)"
             switch desktopFilter {
             case .all:
                 emptyLabel.stringValue = String(localized: "Add apps from All Apps or use the desktop menu.")
@@ -420,6 +475,12 @@ final class LauncherPanelController: NSObject, ObservableObject {
             rows = sections.flatMap { section in
                 (section.title.map { [Row.header($0)] } ?? []) + section.entries.map(Row.app)
             }
+            let appCount = rows.reduce(0) { count, row in
+                if case .app = row { return count + 1 }
+                return count
+            }
+            allAppsCountLabel.stringValue = "\(appCount)"
+            footerCountLabel.stringValue = "· \(appCount)"
             emptyLabel.stringValue = emptyMessage
             emptyLabel.isHidden = !rows.isEmpty
             tableView.reloadData()
@@ -464,7 +525,8 @@ final class LauncherPanelController: NSObject, ObservableObject {
             height: size.height,
             visibleOriginY: visibleY,
             positions: showingAllDesktop ? layoutStore.layout.positions : [:],
-            savedColumns: showingAllDesktop ? layoutStore.layout.gridColumns : nil)
+            savedColumns: showingAllDesktop ? layoutStore.layout.gridColumns : nil,
+            density: gridDensity)
     }
 
     func persistPanelSizeIfNeeded() {
@@ -480,6 +542,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
     }
 
     func saveLayout(_ layout: LauncherLayout, reload shouldReload: Bool = true, parent: NSWindow? = nil, backingUpCurrent: Bool = false) {
+        let changed = layout != layoutStore.layout
         do { try layoutStore.save(layout, backingUpCurrent: backingUpCurrent) }
         catch {
             NSLog("DockHarbor: launcher layout could not be saved: \(error)")
@@ -487,6 +550,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
             showMessage(String(localized: "Could not save desktop layout"), detail: error.localizedDescription, parent: parent)
             return
         }
+        if changed { undoToast.dismiss() }
         if extraScanPaths != layout.extraScanPaths { extraScanPaths = layout.extraScanPaths }
         catalog.configure(extraPaths: layout.extraScanPaths)
         if shouldReload && panel.isVisible { reload() }
@@ -553,8 +617,6 @@ final class LauncherPanelController: NSObject, ObservableObject {
         guard !showingDesktop, !showingToolbox else { return }
         let current = tableView.selectedRow
         let start = current < 0 ? (step > 0 ? 0 : rows.count - 1) : current + step
-        // Stopping at the ends rather than wrapping: the list is grouped and long, and a jump from
-        // Utilities back to Books reads as a glitch.
         if let row = appRow(from: start, step: step) { select(row) }
     }
 
@@ -577,8 +639,6 @@ final class LauncherPanelController: NSObject, ObservableObject {
         case .open(let url):
             NSWorkspace.shared.open(url)
         case .power(let action):
-            // The launcher closes first either way: a confirmation sheet belonging to a panel that
-            // is about to vanish would go with it, and the alert has to outlive the list.
             close(didLaunch: true)
             power.perform(action)
             return
@@ -597,9 +657,7 @@ final class LauncherPanelController: NSObject, ObservableObject {
         close(didLaunch: true)
     }
 
-    @objc private func showSettings() {
-        // `didLaunch` here means "we are handing the front to someone else": the settings window is
-        // about to take it, so putting the previously frontmost app back would fight with it.
+    @objc func showSettings() {
         close(didLaunch: true)
         onShowSettings?()
     }
@@ -613,8 +671,6 @@ final class LauncherPanelController: NSObject, ObservableObject {
         }
     }
 
-    /// Anchored to the inward edge of the launcher button, then clamped into the screen — the same
-    /// rule `ItemView.present(_:)` used to get from `NSMenu` for free.
     func layoutPanel() {
         guard !isLayingOut else { return }
         isLayingOut = true
@@ -624,21 +680,48 @@ final class LauncherPanelController: NSObject, ObservableObject {
                                                   margin: Self.screenMargin, gap: Self.gap)
         let frame = LauncherPanelGeometry.frame(safe: safe, anchor: anchor, edge: edge,
                                                preferred: rememberedSize, centered: centerPanel)
-        // The minimum is a preference, not a reason to overlap the dock on a small screen.
         panel.minSize = NSSize(width: min(340, safe.width), height: min(300, safe.height))
         panel.maxSize = safe.size
+        updateHeaderLayout(width: frame.width)
         if panel.frame != frame { panel.setFrame(frame, display: panel.isVisible) }
+    }
+
+    private func updateHeaderLayout(width: CGFloat) {
+        let filterWidth = filterButtons.reduce(CGFloat.zero) { $0 + $1.button.intrinsicContentSize.width }
+            + filterBar.spacing * CGFloat(max(0, filterButtons.count - 1))
+        let next: HeaderFilterLayout
+        if !showingDesktop { next = .hidden }
+        else if width < Self.horizontalInset * 2 + tabs.preferredWidth + 12 + filterWidth { next = .stacked }
+        else { next = .inline }
+        func constraints(for layout: HeaderFilterLayout) -> [NSLayoutConstraint] {
+            switch layout {
+            case .inline: headerInlineConstraints
+            case .stacked: headerStackedConstraints
+            case .hidden: headerHiddenConstraints
+            }
+        }
+        if next != headerFilterLayout {
+            NSLayoutConstraint.deactivate(constraints(for: headerFilterLayout))
+            headerFilterLayout = next
+            NSLayoutConstraint.activate(constraints(for: next))
+        }
+        let showCount = !showingDesktop && !showingToolbox
+        if showCount != headerShowsCount {
+            headerShowsCount = showCount
+            if showCount { NSLayoutConstraint.activate(headerCountConstraints) }
+            else { NSLayoutConstraint.deactivate(headerCountConstraints) }
+        }
     }
 
     // MARK: - Construction
 
     private func buildPanel() {
         let effect = NSVisualEffectView()
-        effect.material = .menu
+        effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
+        effect.layer?.cornerRadius = 22
         effect.layer?.masksToBounds = true
         panel.contentView = effect
         panel.delegate = self
@@ -647,23 +730,35 @@ final class LauncherPanelController: NSObject, ObservableObject {
         tabs.target = self
         tabs.action = #selector(tabChanged)
         tabs.selectedSegment = 0
-        tabs.segmentStyle = .rounded
-        folderBackButton.target = self
-        folderBackButton.action = #selector(backToDesktop)
-        folderBackButton.isBordered = false
-        folderBackButton.font = .systemFont(ofSize: 12, weight: .medium)
+
+        pinButton.imagePosition = .imageOnly
+        pinButton.isBordered = false
+        pinButton.wantsLayer = true
+        pinButton.layer?.cornerRadius = 8
+        pinButton.refusesFirstResponder = true
+        pinButton.target = self
+        pinButton.action = #selector(togglePin)
+        syncPinButton()
+
         viewOptions.image = NSImage(
-            systemSymbolName: "ellipsis.circle",
-            accessibilityDescription: String(localized: "Desktop Options"))?
-            .withSymbolConfiguration(.init(pointSize: 19, weight: .medium))
+            systemSymbolName: "ellipsis",
+            accessibilityDescription: String(localized: "Options"))?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .semibold))
         viewOptions.imagePosition = .imageOnly
-        viewOptions.bezelStyle = .accessoryBarAction
-        viewOptions.contentTintColor = .secondaryLabelColor
+        viewOptions.isBordered = false
+        viewOptions.wantsLayer = true
+        viewOptions.layer?.cornerRadius = 8
+        viewOptions.contentTintColor = NSColor.labelColor.withAlphaComponent(0.65)
+        viewOptions.refusesFirstResponder = true
         viewOptions.target = self
         viewOptions.action = #selector(showOptions)
-        viewOptions.isBordered = false
-        viewOptions.toolTip = String(localized: "Desktop Options")
+        viewOptions.toolTip = String(localized: "Options")
+
         buildFilterBar()
+        allAppsCountLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        allAppsCountLabel.textColor = NSColor.labelColor.withAlphaComponent(0.42)
+        allAppsCountLabel.alignment = .right
+
         grid.onOpen = { [weak self] app in self?.openDesktopApp(app) }
         grid.onOpenFolder = { [weak self] folder in self?.openFolder(folder.id) }
         grid.onCloseFolder = { [weak self] in self?.backToDesktop() }
@@ -721,109 +816,134 @@ final class LauncherPanelController: NSObject, ObservableObject {
         emptyLabel.font = .systemFont(ofSize: 13)
         emptyLabel.lineBreakMode = .byTruncatingTail
 
+        // Hairline separators handle light/dark appearance dynamically via LauncherHairlineView.
+
         footerButton.title = String(
-            localized: "Open Applications Folder",
+            localized: "Applications",
             comment: "Button at the bottom of the launcher")
         footerButton.image = NSImage(
             systemSymbolName: "folder", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular))
         footerButton.imagePosition = .imageLeading
         footerButton.bezelStyle = .accessoryBarAction
         footerButton.isBordered = false
-        footerButton.font = .systemFont(ofSize: 13)
-        footerButton.contentTintColor = .secondaryLabelColor
+        footerButton.font = .systemFont(ofSize: 12, weight: .regular)
+        footerButton.contentTintColor = NSColor.labelColor.withAlphaComponent(0.64)
+        footerButton.refusesFirstResponder = true
         footerButton.target = self
         footerButton.action = #selector(openApplicationsFolder)
 
-        settingsButton.image = NSImage(
-            systemSymbolName: "gearshape",
-            accessibilityDescription: String(
-                localized: "Settings", comment: "Name of the settings window"))?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
-        settingsButton.imagePosition = .imageOnly
-        settingsButton.bezelStyle = .accessoryBarAction
-        settingsButton.isBordered = false
-        settingsButton.contentTintColor = .secondaryLabelColor
-        settingsButton.toolTip = String(
-            localized: "DockHarbor Settings", comment: "Tooltip on the launcher's settings button")
-        settingsButton.setAccessibilityLabel(String(
-            localized: "Settings", comment: "Name of the settings window"))
-        // A search field swallows Tab and the list is driven from it; keeping the button out of the
-        // key loop stops Tab from quietly moving focus off the field mid-search.
-        settingsButton.refusesFirstResponder = true
-        settingsButton.target = self
-        settingsButton.action = #selector(showSettings)
+        footerCountLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        footerCountLabel.textColor = NSColor.labelColor.withAlphaComponent(0.34)
 
         buildPowerBar()
 
-        let separator = NSBox()
-        separator.boxType = .separator
+        for view in [footerButton, footerCountLabel, powerBar] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            footerContainer.addSubview(view)
+        }
 
-        for view in
-            [searchField, settingsButton, scrollView, emptyLabel, separator, powerBar, footerButton,
-             tabs, filterBar, folderBackButton, viewOptions]
-            as [NSView] {
+        for view in [
+            searchField, pinButton, viewOptions,
+            tabs, filterBar, allAppsCountLabel, topSeparator,
+            scrollView, emptyLabel, scrollFade, undoToast,
+            bottomSeparator, footerContainer,
+        ] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(view)
         }
 
-        let padding = Self.padding
-        let filterHeight = filterBar.heightAnchor.constraint(equalToConstant: 26)
-        let filterTop = filterBar.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 6)
-        filterBarHeight = filterHeight
-        filterBarTop = filterTop
+        let inset = Self.horizontalInset
+        let footerHeight = footerContainer.heightAnchor.constraint(equalToConstant: Self.footerHeight)
+        footerHeightConstraint = footerHeight
 
-        let footerHeight = footerButton.heightAnchor.constraint(equalToConstant: Self.footerHeight)
-        self.footerHeight = footerHeight
+        headerInlineConstraints = [
+            filterBar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            filterBar.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 12),
+            filterBar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+            topSeparator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10),
+        ]
+        headerStackedConstraints = [
+            filterBar.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 6),
+            filterBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            topSeparator.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 8),
+        ]
+        headerHiddenConstraints = [
+            filterBar.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            filterBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            topSeparator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10),
+        ]
+        headerCountConstraints = [
+            allAppsCountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 12),
+        ]
+        NSLayoutConstraint.activate(headerInlineConstraints)
         NSLayoutConstraint.activate([
-            searchField.bottomAnchor.constraint(equalTo: powerBar.topAnchor, constant: -padding),
-            searchField.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
-            searchField.trailingAnchor.constraint(
-                equalTo: settingsButton.leadingAnchor, constant: -padding / 2),
+            // Top Row 1: Search + Pin + Unified Options
+            searchField.topAnchor.constraint(equalTo: effect.topAnchor, constant: 14),
+            searchField.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            searchField.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -8),
             searchField.heightAnchor.constraint(equalToConstant: Self.searchHeight),
 
-            settingsButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
-            settingsButton.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
-            settingsButton.widthAnchor.constraint(equalToConstant: Self.searchHeight),
-            settingsButton.heightAnchor.constraint(equalToConstant: Self.searchHeight),
+            pinButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            pinButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -4),
+            pinButton.widthAnchor.constraint(equalToConstant: 30),
+            pinButton.heightAnchor.constraint(equalToConstant: 30),
 
-            tabs.topAnchor.constraint(equalTo: effect.topAnchor, constant: padding),
-            tabs.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
-            tabs.heightAnchor.constraint(equalToConstant: 30),
-            viewOptions.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
-            viewOptions.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
-            viewOptions.widthAnchor.constraint(equalToConstant: 32),
+            viewOptions.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            viewOptions.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+            viewOptions.widthAnchor.constraint(equalToConstant: 30),
             viewOptions.heightAnchor.constraint(equalToConstant: 30),
-            folderBackButton.trailingAnchor.constraint(equalTo: viewOptions.leadingAnchor, constant: -8),
-            folderBackButton.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
-            folderBackButton.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 5),
 
-            filterTop,
-            filterBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
-            filterBar.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -padding),
-            filterHeight,
+            // Top Row 2: Neutral Segmented Tabs (left) + Pure-text Scope Filter / Count (right)
+            tabs.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10),
+            tabs.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            tabs.heightAnchor.constraint(equalToConstant: 29),
+            tabs.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -inset),
 
-            scrollView.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: padding),
+            filterBar.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -inset),
+            allAppsCountLabel.centerYAnchor.constraint(equalTo: tabs.centerYAnchor),
+            allAppsCountLabel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+
+            topSeparator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            topSeparator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+
+            // Middle scrollable content
+            scrollView.topAnchor.constraint(equalTo: topSeparator.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomSeparator.topAnchor),
+
+            scrollFade.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            scrollFade.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            scrollFade.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            scrollFade.heightAnchor.constraint(equalToConstant: 22),
+
+            undoToast.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
+            undoToast.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -12),
 
             emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
-            emptyLabel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
+            emptyLabel.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            emptyLabel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
 
-            separator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: searchField.topAnchor, constant: -padding),
+            // Bottom single-row footer
+            bottomSeparator.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            bottomSeparator.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            bottomSeparator.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
 
-            powerBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding),
-            powerBar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -padding),
-            powerBar.bottomAnchor.constraint(equalTo: footerButton.topAnchor),
-
-            footerButton.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: padding + 4),
-            footerButton.trailingAnchor.constraint(lessThanOrEqualTo: effect.trailingAnchor, constant: -padding),
-            footerButton.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            footerContainer.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            footerContainer.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            footerContainer.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
             footerHeight,
+
+            footerButton.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: inset),
+            footerButton.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+
+            footerCountLabel.leadingAnchor.constraint(equalTo: footerButton.trailingAnchor, constant: 6),
+            footerCountLabel.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+
+            powerBar.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -inset),
+            powerBar.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+            powerBar.leadingAnchor.constraint(greaterThanOrEqualTo: footerCountLabel.trailingAnchor, constant: 12),
         ])
 
         if let toolbox {
@@ -831,31 +951,37 @@ final class LauncherPanelController: NSObject, ObservableObject {
             view.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(view)
             NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: scrollView.topAnchor),
-                view.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-                view.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+                view.topAnchor.constraint(equalTo: topSeparator.bottomAnchor),
+                view.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
             ])
             view.isHidden = true
             toolboxView = view
         }
-        let height = powerBar.heightAnchor.constraint(equalToConstant: Self.powerHeight)
-        height.isActive = true
-        powerBarHeight = height
+
+        borderOverlay.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(borderOverlay)
+        NSLayoutConstraint.activate([
+            borderOverlay.topAnchor.constraint(equalTo: effect.topAnchor),
+            borderOverlay.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            borderOverlay.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            borderOverlay.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+        ])
     }
 
     private func buildFilterBar() {
         filterBar.orientation = .horizontal
         filterBar.alignment = .centerY
-        filterBar.spacing = 6
+        filterBar.spacing = 12
 
-        let specs: [(DesktopFilter, String, String)] = [
-            (.all, String(localized: "All"), "square.grid.2x2"),
-            (.favorites, String(localized: "Favourites"), "star.fill"),
-            (.recentApps, String(localized: "Recent Apps"), "clock"),
+        let specs: [(DesktopFilter, String)] = [
+            (.all, String(localized: "All")),
+            (.favorites, String(localized: "Favourites")),
+            (.recentApps, String(localized: "Recent Apps")),
         ]
         filterButtons = specs.enumerated().map { index, spec in
-            let pill = LauncherFilterPill(title: spec.1, symbolName: spec.2)
+            let pill = LauncherFilterPill(title: spec.1)
             pill.tag = index
             pill.target = self
             pill.action = #selector(filterButtonClicked(_:))
@@ -883,44 +1009,85 @@ final class LauncherPanelController: NSObject, ObservableObject {
         scrollToTop()
     }
 
-    /// Sleep, Log Out, Restart and Shut Down as a permanent row, rather than four rows in a list you
-    /// have to scroll to the bottom of.
-    ///
-    /// Icon-only and evenly spread, so the row reads as a strip of controls rather than as more
-    /// list. Every one of them names itself in a tooltip, because a power symbol and a restart
-    /// symbol are not worth guessing between.
+    /// Compact macOS HIG footer power cluster: direct Sleep button + subtle vertical divider +
+    /// upward power menu (`Sleep`, `Log Out…`, `Restart…`, `Shut Down…`).
     private func buildPowerBar() {
         powerBar.orientation = .horizontal
-        powerBar.distribution = .fillEqually
-        powerBar.spacing = 0
+        powerBar.alignment = .centerY
+        powerBar.spacing = 6
 
-        for (index, action) in PowerAction.allCases.enumerated() {
-            let button = NSButton()
-            button.image = NSImage(
-                systemSymbolName: action.symbolName, accessibilityDescription: action.searchName)?
-                .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
-            button.imagePosition = .imageOnly
-            button.bezelStyle = .accessoryBarAction
-            button.isBordered = false
-            button.contentTintColor = .secondaryLabelColor
-            button.toolTip = action.title
-            button.setAccessibilityLabel(action.searchName)
-            // The search field owns the keyboard the whole time the launcher is open; letting Tab
-            // reach these would move focus off the field mid-search.
-            button.refusesFirstResponder = true
-            button.tag = index
-            button.target = self
-            button.action = #selector(powerButtonClicked(_:))
-            powerBar.addArrangedSubview(button)
-        }
+        let sleepButton = NSButton()
+        sleepButton.image = NSImage(
+            systemSymbolName: PowerAction.sleep.symbolName,
+            accessibilityDescription: PowerAction.sleep.searchName)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        sleepButton.imagePosition = .imageOnly
+        sleepButton.isBordered = false
+        sleepButton.contentTintColor = NSColor.labelColor.withAlphaComponent(0.62)
+        sleepButton.toolTip = PowerAction.sleep.title
+        sleepButton.setAccessibilityLabel(PowerAction.sleep.searchName)
+        sleepButton.refusesFirstResponder = true
+        sleepButton.target = self
+        sleepButton.action = #selector(sleepButtonClicked)
+        sleepButton.translatesAutoresizingMaskIntoConstraints = false
+        sleepButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        sleepButton.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 14).isActive = true
+
+        powerMenuButton.image = NSImage(
+            systemSymbolName: "power",
+            accessibilityDescription: String(localized: "Power Options"))?
+            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
+        powerMenuButton.title = " ▴"
+        powerMenuButton.font = .systemFont(ofSize: 9, weight: .medium)
+        powerMenuButton.imagePosition = .imageLeading
+        powerMenuButton.isBordered = false
+        powerMenuButton.contentTintColor = NSColor.labelColor.withAlphaComponent(0.62)
+        powerMenuButton.toolTip = String(localized: "Power Options")
+        powerMenuButton.setAccessibilityLabel(String(localized: "Power Options"))
+        powerMenuButton.refusesFirstResponder = true
+        powerMenuButton.target = self
+        powerMenuButton.action = #selector(showPowerMenu)
+        powerMenuButton.translatesAutoresizingMaskIntoConstraints = false
+        powerMenuButton.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        powerBar.addArrangedSubview(sleepButton)
+        powerBar.addArrangedSubview(divider)
+        powerBar.addArrangedSubview(powerMenuButton)
     }
 
-    @objc private func powerButtonClicked(_ sender: NSButton) {
-        guard PowerAction.allCases.indices.contains(sender.tag) else { return }
-        let action = PowerAction.allCases[sender.tag]
+    @objc private func sleepButtonClicked() {
+        performPowerAction(.sleep)
+    }
+
+    @objc private func showPowerMenu() {
+        let menu = managedMenu()
+        menu.addItem(powerMenuItem(.sleep))
+        menu.addItem(powerMenuItem(.logOut))
+        menu.addItem(.separator())
+        menu.addItem(powerMenuItem(.restart))
+        menu.addItem(powerMenuItem(.shutDown))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: powerMenuButton.bounds.height + 6), in: powerMenuButton)
+    }
+
+    private func powerMenuItem(_ action: PowerAction) -> NSMenuItem {
+        let item = command(action.title) { [weak self] in
+            self?.performPowerAction(action)
+        }
+        item.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: action.searchName)?
+            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular))
+        return item
+    }
+
+    private func performPowerAction(_ action: PowerAction) {
         // Closed first: the confirmation alert has to outlive the panel it was asked from.
         close(didLaunch: true)
         power.perform(action)
     }
 }
-

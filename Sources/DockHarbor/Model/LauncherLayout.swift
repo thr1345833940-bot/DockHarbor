@@ -1,11 +1,69 @@
 import Foundation
 
+enum LauncherGridDensity: String, Codable, CaseIterable, Sendable {
+    case relaxed
+    case standard
+    case compact
+
+    var columns: Int {
+        switch self {
+        case .relaxed: 6
+        case .standard: 7
+        case .compact: 8
+        }
+    }
+
+    // One cached raster serves all three ordinary icon sizes.
+    static let iconRasterSize: CGFloat = 56
+
+    var iconSize: CGFloat {
+        switch self {
+        case .relaxed: Self.iconRasterSize
+        case .standard: 50
+        case .compact: 42
+        }
+    }
+
+    var labelFontSize: CGFloat {
+        switch self {
+        case .relaxed: 12
+        case .standard: 11.5
+        case .compact: 11
+        }
+    }
+
+    var miniIcon2x2: CGFloat {
+        switch self {
+        case .relaxed: 54
+        case .standard: 48
+        case .compact: 40
+        }
+    }
+
+    var miniIcon3x3: CGFloat {
+        switch self {
+        case .relaxed: 37
+        case .standard: 34
+        case .compact: 28
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .relaxed: String(localized: "Relaxed · 6 Columns")
+        case .standard: String(localized: "Standard · 7 Columns")
+        case .compact: String(localized: "Compact · 8 Columns")
+        }
+    }
+}
+
 struct LauncherApplication: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var path: String
     var bundleID: String?
     var name: String
     var pathBound: Bool?
+    var isLarge: Bool?
 
     init(_ entry: CatalogEntry) {
         path = entry.url?.standardizedFileURL.path ?? ""
@@ -128,7 +186,7 @@ enum LauncherItem: Codable, Equatable, Identifiable, Sendable {
 
     var span: (columns: Int, rows: Int) {
         switch self {
-        case .app: (1, 1)
+        case .app(let app): app.isLarge == true ? (2, 2) : (1, 1)
         case .folder(let folder): (folder.style.columns, folder.style.rows)
         }
     }
@@ -233,14 +291,16 @@ struct LauncherLayout: Codable, Equatable, Sendable {
             }
         }
         removeApp(app.id)
+        var moved = app
+        if folderID != nil { moved.isLarge = nil }
         if let folderID, let index = items.firstIndex(where: { $0.id == folderID }),
            case .folder(var folder) = items[index] {
             let targetIndex = target.flatMap { id in folder.apps.firstIndex { $0.id == id } } ?? folder.apps.count
-            folder.apps.insert(app, at: targetIndex)
+            folder.apps.insert(moved, at: targetIndex)
             items[index] = .folder(folder)
         } else {
             let index = target.flatMap { id in items.firstIndex { $0.id == id } } ?? items.count
-            items.insert(.app(app), at: index)
+            items.insert(.app(moved), at: index)
         }
     }
 
@@ -263,12 +323,15 @@ struct LauncherLayout: Codable, Equatable, Sendable {
               let item = items.first(where: { $0.id == target }) else { return }
         if case .folder = item {
             moveApp(app, to: target)
-        } else if case .app(let other) = item {
+        } else if case .app(var other) = item {
             let preservedPosition = positions[target]
             removeApp(source)
             positions.removeValue(forKey: target)
             guard let index = items.firstIndex(where: { $0.id == target }) else { return }
-            let created = LauncherFolder(title: title, style: .small1x1, apps: [other, app])
+            var mergedApp = app
+            other.isLarge = nil
+            mergedApp.isLarge = nil
+            let created = LauncherFolder(title: title, style: .small1x1, apps: [other, mergedApp])
             items[index] = .folder(created)
             if let preservedPosition {
                 positions[created.id] = preservedPosition
@@ -285,6 +348,13 @@ struct LauncherLayout: Codable, Equatable, Sendable {
 
     mutating func updateFolder(_ folder: LauncherFolder) {
         if let index = items.firstIndex(where: { $0.id == folder.id }) { items[index] = .folder(folder) }
+    }
+
+    mutating func setAppLarge(_ id: UUID, large: Bool) {
+        guard let index = items.firstIndex(where: { $0.id == id }),
+              case .app(var app) = items[index] else { return }
+        app.isLarge = large ? true : nil
+        items[index] = .app(app)
     }
 
     mutating func dissolve(_ id: UUID) {
@@ -333,6 +403,12 @@ struct LauncherLayout: Codable, Equatable, Sendable {
             gridColumns = nil
         }
         positions = positions.filter { $0.value.isWithinBounds }
+        // Large icons belong to the root grid; folder popups use one cell per app.
+        for index in items.indices {
+            guard case .folder(var folder) = items[index], folder.apps.contains(where: { $0.isLarge != nil }) else { continue }
+            for appIndex in folder.apps.indices { folder.apps[appIndex].isLarge = nil }
+            items[index] = .folder(folder)
+        }
         prunePositions()
     }
 

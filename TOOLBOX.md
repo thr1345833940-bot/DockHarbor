@@ -1,17 +1,23 @@
 # Toolbox
 
-Open the launcher, then choose **Toolbox**. It uses the same panel as Desktop and All Apps.
-Use the pin to keep the panel open while copying parameters or watching output. The two
-built-in input tools require the corresponding macOS permissions. The cleaning lock is
-temporary, cannot be restored on relaunch, and always has a mouse-only unlock button.
-The scroll tool reverses discrete line-based wheel events and leaves continuous events alone.
+完整功能目录、分批实现与验收计划见 [TOOLBOX-ROADMAP.md](TOOLBOX-ROADMAP.md)。
+
+Open the launcher, then choose **Toolbox**. It shares the same top search bar, global
+**Pin** button (keeps the panel open across Desktop, All Apps, and Toolbox while copying
+parameters or watching output), and unified **`···`** menu (with **Open Tool Configuration
+Folder** and **Settings… `⌘,`**). Inside the Toolbox tab, built-in toggles render as macOS
+Control Center-style cards with an `ellipsis` options menu, paired with a clean `All / Running`
+filter and **`+ Add CLI`** action. The two built-in input tools require the corresponding
+macOS permissions. The cleaning lock is temporary, cannot be restored on relaunch, and always
+has a mouse-only unlock button. The scroll tool reverses discrete line-based wheel events and
+leaves continuous events alone.
 
 ## CLI configuration
 
-Add a tool in the Toolbox, or place a JSON file named after its ID in the local
-DockHarbor support directory's `tools/` folder. Edits reload automatically. Saving a
-configuration does not start it. A running tool keeps its launch arguments until stopped
-or explicitly restarted. For example:
+Add a tool via **`+ Add CLI`** in the Toolbox, or open the local DockHarbor support
+directory's `tools/` folder from the top-right **`···`** menu and place a JSON file named
+after its ID there. Edits reload automatically. Saving a configuration does not start it. A
+running tool keeps its launch arguments until stopped or explicitly restarted. For example:
 
 ```json
 {

@@ -70,7 +70,7 @@ struct ToolboxSettingsView: View {
                     pathFocused = false
                     controller.syncPath()
                 }.disabled(controller.isSyncing)
-                Button("Open tool configuration folder") { NSWorkspace.shared.open(controller.directory) }
+                Button("Open tool configuration folder") { controller.openConfigurationFolder() }
             }
             Section("Tool order") {
                 Picker("Tool", selection: Binding(get: { controller.selectedID ?? "" },

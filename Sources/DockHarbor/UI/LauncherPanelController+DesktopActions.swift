@@ -5,6 +5,31 @@ import TrashKit
 // MARK: - Desktop and management
 
 extension LauncherPanelController {
+    enum DesktopArrangeMode {
+        case compactPack
+        case blocksFirst
+        case nameAscending
+        case recentApps
+
+        var menuTitle: String {
+            switch self {
+            case .compactPack: String(localized: "Compact Pack")
+            case .blocksFirst: String(localized: "Large Icons & Folders First")
+            case .nameAscending: String(localized: "Sort by Name (A–Z)")
+            case .recentApps: String(localized: "Sort by Recent Apps")
+            }
+        }
+
+        var toastMessage: String {
+            switch self {
+            case .compactPack: String(localized: "Desktop compacted")
+            case .blocksFirst: String(localized: "Sorted with large blocks first")
+            case .nameAscending: String(localized: "Sorted by name")
+            case .recentApps: String(localized: "Sorted by recent usage")
+            }
+        }
+    }
+
     @objc func tabChanged() {
         let nextPage = Page(rawValue: tabs.selectedSegment) ?? .desktop
         page = nextPage == .toolbox && toolbox == nil ? .desktop : nextPage
@@ -56,6 +81,120 @@ extension LauncherPanelController {
         showMessage(String(localized: "Application unavailable"), detail: app.name)
     }
 
+    func setGridDensity(_ density: LauncherGridDensity) {
+        guard gridDensity != density else { return }
+        gridDensity = density
+        UserDefaults.standard.set(density.rawValue, forKey: "launcherGridDensity")
+        grid.animateNextLayoutChange()
+        if panel.isVisible { reload() }
+    }
+
+    func setAppLarge(_ appID: UUID, large: Bool) {
+        let cols = grid.currentColumns
+        grid.animateNextLayoutChange()
+        editLayout { layout in
+            let base = LauncherGridSolver.resolvePlacements(
+                items: layout.items,
+                positions: layout.positions,
+                savedColumns: layout.gridColumns,
+                columns: cols)
+            layout.setAppLarge(appID, large: large)
+            let solved = LauncherGridSolver.solveResize(
+                folderID: appID,
+                newSpan: large ? (2, 2) : (1, 1),
+                in: base,
+                columns: cols)
+            layout.applyPlacements(solved, columns: cols)
+        }
+    }
+
+    func arrangeDesktop(_ mode: DesktopArrangeMode) {
+        let snapshot = layoutStore.layout
+        let cols = max(1, grid.currentColumns)
+
+        let recentOrder: [String: Int]
+        if mode == .recentApps {
+            var order: [String: Int] = [:]
+            for (index, entry) in recents.entries().enumerated() {
+                if let path = entry.url?.standardizedFileURL.path, order[path] == nil {
+                    order[path] = index
+                }
+            }
+            recentOrder = order
+        } else {
+            recentOrder = [:]
+        }
+
+        func itemTitle(_ item: LauncherItem) -> String {
+            switch item {
+            case .app(let app): app.name
+            case .folder(let folder): folder.title
+            }
+        }
+
+        func itemRecency(_ item: LauncherItem) -> Int {
+            switch item {
+            case .app(let app):
+                let path = URL(fileURLWithPath: app.path).standardizedFileURL.path
+                return recentOrder[path] ?? Int.max
+            case .folder(let folder):
+                return folder.apps.map { app in
+                    recentOrder[URL(fileURLWithPath: app.path).standardizedFileURL.path] ?? Int.max
+                }.min() ?? Int.max
+            }
+        }
+
+        grid.animateNextLayoutChange()
+        editLayout { layout in
+            let ordered: [LauncherItem]
+            switch mode {
+            case .compactPack:
+                let base = LauncherGridSolver.resolvePlacements(
+                    items: layout.items,
+                    positions: layout.positions,
+                    savedColumns: layout.gridColumns,
+                    columns: cols)
+                let rank = Dictionary(uniqueKeysWithValues: base.map { ($0.id, ($0.row, $0.column)) })
+                ordered = layout.items.sorted { lhs, rhs in
+                    let l = rank[lhs.id] ?? (Int.max, Int.max)
+                    let r = rank[rhs.id] ?? (Int.max, Int.max)
+                    return l.0 != r.0 ? l.0 < r.0 : l.1 < r.1
+                }
+            case .blocksFirst:
+                ordered = layout.items.enumerated().sorted { lhs, rhs in
+                    func bucket(_ item: LauncherItem) -> Int {
+                        if item.span.columns > 1 || item.span.rows > 1 { return 0 }
+                        if case .folder = item { return 1 }
+                        return 2
+                    }
+                    let lb = bucket(lhs.element)
+                    let rb = bucket(rhs.element)
+                    return lb != rb ? lb < rb : lhs.offset < rhs.offset
+                }.map(\.element)
+            case .nameAscending:
+                ordered = layout.items.sorted {
+                    itemTitle($0).localizedStandardCompare(itemTitle($1)) == .orderedAscending
+                }
+            case .recentApps:
+                ordered = layout.items.enumerated().sorted { lhs, rhs in
+                    let lr = itemRecency(lhs.element)
+                    let rr = itemRecency(rhs.element)
+                    return lr != rr ? lr < rr : lhs.offset < rhs.offset
+                }.map(\.element)
+            }
+            layout.items = ordered
+            let packed = LauncherGridLayout.place(ordered, columns: cols)
+            layout.applyPlacements(packed, columns: cols)
+        }
+
+        let arranged = layoutStore.layout
+        guard arranged != snapshot else { return }
+        undoToast.show(message: mode.toastMessage) { [weak self] in
+            guard let self, self.layoutStore.layout == arranged else { return }
+            self.grid.animateNextLayoutChange()
+            self.saveLayout(snapshot)
+        }
+    }
 }
 
 extension LauncherPanelController {
@@ -151,29 +290,73 @@ extension LauncherPanelController {
             editLayout { $0.reorder(id, before: destination) }
         }
     }
-
 }
 
 extension LauncherPanelController {
     @objc func showOptions() {
         let menu = managedMenu()
-        menu.addItem(command(String(localized: "New Folder")) { [weak self] in self?.newFolder() })
-        menu.addItem(.separator())
-        menu.addItem(command(String(localized: "Add Application Scan Folder")) { [weak self] in self?.addScanFolder() })
-        for path in layoutStore.layout.extraScanPaths {
-            menu.addItem(command(String(localized: "Remove Scan Folder") + " · " + URL(fileURLWithPath: path).lastPathComponent) { [weak self] in
-                self?.removeScanFolder(path)
+
+        if showingToolbox {
+            menu.addItem(command(String(localized: "Open Tool Configuration Folder")) { [weak self] in
+                self?.toolbox?.openConfigurationFolder()
+                self?.close(didLaunch: true)
             })
+        } else {
+            if showingDesktop {
+                let densityMenu = NSMenu()
+                for density in LauncherGridDensity.allCases {
+                    let item = command(density.label) { [weak self] in
+                        self?.setGridDensity(density)
+                    }
+                    item.state = density == gridDensity ? .on : .off
+                    densityMenu.addItem(item)
+                }
+                let densityItem = NSMenuItem(title: String(localized: "Grid Density"), action: nil, keyEquivalent: "")
+                densityItem.submenu = densityMenu
+                menu.addItem(densityItem)
+
+                let arrangeMenu = NSMenu()
+                let modes: [DesktopArrangeMode] = [.compactPack, .blocksFirst, .nameAscending, .recentApps]
+                for mode in modes {
+                    arrangeMenu.addItem(command(mode.menuTitle) { [weak self] in
+                        self?.arrangeDesktop(mode)
+                    })
+                }
+                let arrangeItem = NSMenuItem(title: String(localized: "Auto-Arrange Desktop"), action: nil, keyEquivalent: "")
+                arrangeItem.submenu = arrangeMenu
+                menu.addItem(arrangeItem)
+
+                menu.addItem(command(String(localized: "New Folder")) { [weak self] in self?.newFolder() })
+                menu.addItem(.separator())
+            }
+
+            menu.addItem(command(String(localized: "Add Application Scan Folder")) { [weak self] in self?.addScanFolder() })
+            for path in layoutStore.layout.extraScanPaths {
+                menu.addItem(command(String(localized: "Remove Scan Folder") + " · " + URL(fileURLWithPath: path).lastPathComponent) { [weak self] in
+                    self?.removeScanFolder(path)
+                })
+            }
+            if showingDesktop {
+                menu.addItem(command(String(localized: "Export Desktop Layout")) { [weak self] in self?.exportDesktop() })
+                menu.addItem(command(String(localized: "Import Desktop Layout")) { [weak self] in self?.importDesktop() })
+            }
+            let center = command(String(localized: "Center Launcher")) { [weak self] in
+                guard let self else { return }
+                self.setCentered(!self.centerPanel)
+            }
+            center.state = centerPanel ? .on : .off
+            menu.addItem(center)
         }
-        menu.addItem(command(String(localized: "Export Desktop Layout")) { [weak self] in self?.exportDesktop() })
-        menu.addItem(command(String(localized: "Import Desktop Layout")) { [weak self] in self?.importDesktop() })
-        let center = command(String(localized: "Center Launcher")) { [weak self] in
-            guard let self else { return }
-            self.setCentered(!self.centerPanel)
+
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let settingsItem = command(String(localized: "Settings…")) { [weak self] in
+            self?.showSettings()
         }
-        center.state = centerPanel ? .on : .off
-        menu.addItem(center)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: viewOptions.bounds.height), in: viewOptions)
+        settingsItem.keyEquivalent = ","
+        settingsItem.keyEquivalentModifierMask = .command
+        menu.addItem(settingsItem)
+
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: viewOptions.bounds.height + 4), in: viewOptions)
     }
 
     func newFolder() {
@@ -282,12 +465,21 @@ extension LauncherPanelController {
         })
         menu.addItem(.separator())
         if let app {
-            if layoutStore.layout.items.contains(where: { item in
+            let isInFolder = layoutStore.layout.items.contains { item in
                 if case .folder(let folder) = item { return folder.apps.contains(where: { $0.id == app.id }) }
                 return false
-            }) {
+            }
+            if isInFolder {
                 menu.addItem(command(String(localized: "Move to Desktop")) { [weak self] in
                     self?.editLayout { $0.moveApp(app, to: nil) }
+                })
+            } else if showingDesktop && desktopFilter == .all {
+                let isCurrentlyLarge = app.isLarge == true
+                let title = isCurrentlyLarge
+                    ? String(localized: "Standard Icon Size (1×1)")
+                    : String(localized: "Enlarge Icon (2×2)")
+                menu.addItem(command(title) { [weak self] in
+                    self?.setAppLarge(app.id, large: !isCurrentlyLarge)
                 })
             }
         } else {
@@ -476,7 +668,6 @@ extension LauncherPanelController {
         reconcileLayout()
         if panel.isVisible { reload() }
     }
-
 }
 
 extension LauncherPanelController {
@@ -583,7 +774,6 @@ extension LauncherPanelController {
             handleResponse(chooser.runModal())
         }
     }
-
 }
 
 extension LauncherPanelController {
@@ -613,4 +803,3 @@ extension LauncherPanelController: NSMenuDelegate {
         }
     }
 }
-

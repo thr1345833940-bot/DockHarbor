@@ -12,16 +12,23 @@ import AppKit
 /// in front when the launcher closes without launching anything.
 final class LauncherPanel: NSPanel {
     var onCancel: (() -> Bool)?
+    var onOpenSettings: (() -> Bool)?
+
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, event.keyCode == 53,
-           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
-           onCancel?() == true { return }
+        if event.type == .keyDown {
+            if event.keyCode == 53,
+               (firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+               onCancel?() == true { return }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command, event.charactersIgnoringModifiers == ",",
+               onOpenSettings?() == true { return }
+        }
         super.sendEvent(event)
     }
 
     init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 400),
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 624),
             styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false

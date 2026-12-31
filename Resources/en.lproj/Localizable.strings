@@ -960,7 +960,6 @@
 
 /* Button at the bottom of the launcher
    LauncherPanelController.swift:372 */
-"Open Applications Folder" = "Open Applications Folder";
 
 /* Menu item: open the Calendar app
    AppDelegate.swift:582 */
@@ -1662,8 +1661,6 @@
 
 "Could not save desktop layout" = "Could not save desktop layout";
 
-"Desktop Options" = "Desktop Options";
-
 "Delete Folder" = "Delete Folder";
 
 "Export Desktop Layout" = "Export Desktop Layout";
@@ -1830,7 +1827,6 @@
 "Input permission…" = "Input permission…";
 "Invalid tool configuration" = "Invalid tool configuration";
 "Invalid working directory" = "Invalid working directory";
-"Keep toolbox open" = "Keep toolbox open";
 "Keyboard cleaning lock" = "Keyboard cleaning lock";
 "Keyboard locked — click to unlock" = "Keyboard locked — click to unlock";
 "Move down" = "Move down";
@@ -1898,3 +1894,25 @@
 "Hidden tools can still be found by search or used with assigned shortcuts." = "Hidden tools can still be found by search or used with assigned shortcuts.";
 "Pin tools in Toolbox settings or search to use them." = "Pin tools in Toolbox settings or search to use them.";
 "Stop" = "Stop";
+
+/* Launcher HIG redesign & desktop grid enhancements */
+"Grid Density" = "Grid Density";
+"Relaxed · 6 Columns" = "Relaxed · 6 Columns";
+"Standard · 7 Columns" = "Standard · 7 Columns";
+"Compact · 8 Columns" = "Compact · 8 Columns";
+"Auto-Arrange Desktop" = "Auto-Arrange Desktop";
+"Compact Pack" = "Compact Pack";
+"Large Icons & Folders First" = "Large Icons & Folders First";
+"Sort by Name (A–Z)" = "Sort by Name (A–Z)";
+"Sort by Recent Apps" = "Sort by Recent Apps";
+"Desktop compacted" = "Desktop compacted";
+"Sorted with large blocks first" = "Sorted with large blocks first";
+"Sorted by name" = "Sorted by name";
+"Sorted by recent usage" = "Sorted by recent usage";
+"Undo" = "Undo";
+"Enlarge Icon (2×2)" = "Enlarge Icon (2×2)";
+"Standard Icon Size (1×1)" = "Standard Icon Size (1×1)";
+"Keep panel open" = "Keep panel open";
+"Unpin panel" = "Unpin panel";
+"Power Options" = "Power Options";
+"Open Tool Configuration Folder" = "Open Tool Configuration Folder";

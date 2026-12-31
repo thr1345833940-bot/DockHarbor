@@ -108,13 +108,28 @@ final class InputInterceptHub {
         }
 
         static func reverse(_ event: CGEvent, horizontal: Bool) {
-            let vertical: [CGEventField] = [.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1,
-                .scrollWheelEventPointDeltaAxis1]
-            let horizontalFields: [CGEventField] = [.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2,
-                .scrollWheelEventPointDeltaAxis2]
-            for field in vertical + (horizontal ? horizontalFields : []) {
-                let delta = event.getIntegerValueField(field)
-                event.setIntegerValueField(field, value: delta == Int64.min ? Int64.max : -delta)
+            func negate(_ value: Int64) -> Int64 { value == Int64.min ? Int64.max : -value }
+
+            // Read all coupled scroll fields before mutating any of them: in CoreGraphics,
+            // writing `DeltaAxis` recalculates `FixedPtDeltaAxis` and `PointDeltaAxis`, so
+            // negating fields in a loop double-negates the fixed-point and point deltas back
+            // to their original sign.
+            let deltaY = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+            let fixedY = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1)
+            let pointY = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+
+            let deltaX = horizontal ? event.getIntegerValueField(.scrollWheelEventDeltaAxis2) : 0
+            let fixedX = horizontal ? event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2) : 0
+            let pointX = horizontal ? event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) : 0
+
+            event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: negate(deltaY))
+            event.setIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1, value: negate(fixedY))
+            event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: negate(pointY))
+
+            if horizontal {
+                event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: negate(deltaX))
+                event.setIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2, value: negate(fixedX))
+                event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: negate(pointX))
             }
         }
     }
