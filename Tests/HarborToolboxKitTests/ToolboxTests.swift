@@ -8,12 +8,14 @@ private func tempDirectory() -> URL {
 }
 
 private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (ToolProcessSnapshot) -> Bool) async throws -> ToolProcessSnapshot {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let deadline = ContinuousClock.now + .seconds(30)
     while ContinuousClock.now < deadline {
         if let snapshot = engine.snapshots(logFor: id)[id], predicate(snapshot) { return snapshot }
         try await Task.sleep(for: .milliseconds(20))
     }
-    return try #require(engine.snapshots(logFor: id)[id], "Tool did not publish state")
+    let snapshot = try #require(engine.snapshots(logFor: id)[id], "Tool did not publish state")
+    try #require(predicate(snapshot), "Timed out waiting for tool state: \(snapshot.state)")
+    return snapshot
 }
 
 @Test func manifestDefaultsAndArgumentBoundaries() throws {
@@ -80,14 +82,26 @@ private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (T
     tool.lifecycle = .service
     tool.readyPattern = "ready"
     let marker = directory.appendingPathComponent("survived")
-    engine.start(tool, arguments: ["-c", "printf rea; sleep .05; printf 'dy\\n'; (trap '' TERM; sleep 2; touch \"$1\") & wait", "test", marker.path], path: "/usr/bin:/bin")
-    let active = try await waitFor(engine, id: tool.id) { $0.state == .ready }
-    #expect(active.state == .ready)
+    let gate = directory.appendingPathComponent("release-child")
+    // Keep the TERM-resistant child alive until the test explicitly releases it.
+    // A fixed sleep can expire before the test task is scheduled on a busy runner.
+    let script = """
+    (trap '' TERM; printf rea; sleep .05; printf 'dy\\n';
+    while [ ! -f "$2" ]; do [ -d "${2%/*}" ] || exit 1; sleep .05; done; touch "$1") & wait
+    """
+    engine.start(tool, arguments: ["-c", script, "test", marker.path, gate.path], path: "/usr/bin:/bin")
+    defer {
+        engine.stop(tool.id)
+        try? Data().write(to: gate)
+    }
+    let active = try await waitFor(engine, id: tool.id) { $0.state == .ready || !$0.state.active }
+    try #require(active.state == .ready)
     engine.start(tool, arguments: ["-c", "exit 42"], path: "/usr/bin:/bin")
     #expect(engine.snapshots()[tool.id]?.pid == active.pid)
     engine.stop(tool.id)
     let stopped = try await waitFor(engine, id: tool.id) { !$0.state.active }
     #expect(stopped.state == .stopped)
+    try Data().write(to: gate)
     try await Task.sleep(for: .seconds(2))
     #expect(!FileManager.default.fileExists(atPath: marker.path))
 }

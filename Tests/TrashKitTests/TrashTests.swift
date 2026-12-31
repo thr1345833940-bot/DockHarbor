@@ -37,13 +37,14 @@ private func makeTempDir() -> URL {
     let task = Task {
         try await Trash.empty(using: {
             started.withLock { $0 = true }
-            guard release.wait(timeout: .now() + 3) == .success else {
+            guard release.wait(timeout: .now() + 30) == .success else {
                 throw TrashError.timedOut
             }
         })
     }
     var sawSender = false
-    for _ in 0..<100 {
+    let deadline = ContinuousClock.now + .seconds(30)
+    while ContinuousClock.now < deadline {
         if started.withLock({ $0 }) {
             sawSender = true
             break
