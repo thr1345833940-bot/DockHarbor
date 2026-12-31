@@ -2,6 +2,8 @@
 
 ## 当前基线
 
+- 首个里程碑 v0.1.0（2026-12-31，build 19）：功能范围见 `CHANGELOG.md`，工具箱用法见 `TOOLBOX.md`。以完整 Xcode 执行两次 `DOCKHARBOR_VERSION=0.1.0 DOCKHARBOR_BUILD=19 DOCKHARBOR_REQUIRE_INTENTS=1 Scripts/build-app.sh release`，去除调试路径后用固定本地身份重新签名；代码与资源一致。arm64 DMG 已通过校验、只读挂载及应用严格签名验证，未覆盖安装。此包仅供本机，未用 Developer ID 签名或公证；如需公开发行，配置发行身份和公证凭证后按同版本和构建号运行 `make package`。
+
 - 独立维护的 macOS 应用，SwiftPM，最低 macOS 15。源自 MIT 许可的 Eskele（基线 30da2c4），归属与第三方许可见 NOTICE.md、LICENSE、ThirdParty/。原 Eskele 项目独立保留。
 - 当前开发分支 main。已完成 P1–P3 审核修复、分屏幕独立设置（物理屏与 Splits 虚拟屏）、跨屏窗口避让、点击与拖拽响应优化、`README.md` 与 `docs/` 六语言主页说明重构、主线程解耦与渲染/启动面板专项性能优化，以及内置应用卸载与残留清理模块；远端仓库为 `thr1345833940-bot/DockHarbor`（含 `docs/` GitHub Pages）。
 - 六语言项目站点在 docs/，应用语言为英语、简体中文、繁体中文、日语、韩语、西语。

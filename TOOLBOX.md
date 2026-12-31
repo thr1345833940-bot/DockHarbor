@@ -5,12 +5,13 @@
 Open the launcher, then choose **Toolbox**. It shares the same top search bar, global
 **Pin** button (keeps the panel open across Desktop, All Apps, and Toolbox while copying
 parameters or watching output), and unified **`···`** menu (with **Open Tool Configuration
-Folder** and **Settings… `⌘,`**). Inside the Toolbox tab, built-in toggles render as macOS
-Control Center-style cards with an `ellipsis` options menu, paired with a clean `All / Running`
-filter and **`+ Add CLI`** action. The two built-in input tools require the corresponding
-macOS permissions. The cleaning lock is temporary, cannot be restored on relaunch, and always
-has a mouse-only unlock button. The scroll tool reverses discrete line-based wheel events and
-leaves continuous events alone.
+Folder** and **Settings… `⌘,`**). Inside the Toolbox tab, built-in tools render as a macOS
+Control Center-style Bento grid supporting `1×1`, `2×1`, and `2×2` card sizes, with an
+`ellipsis` options menu, **Edit Layout** drag-and-drop reordering, **`+ Add Tool`** catalog
+picker, clean `All / Running` filter, and **`+ Add CLI`** action. The two built-in input tools
+require the corresponding macOS permissions. The cleaning lock is temporary, cannot be restored
+on relaunch, and always has a mouse-only unlock button. The scroll tool reverses discrete
+line-based wheel events and leaves continuous events alone.
 
 ## CLI configuration
 
