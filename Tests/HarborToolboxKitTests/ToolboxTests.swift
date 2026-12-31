@@ -126,24 +126,33 @@ private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (T
     }
 }
 
+private func isPTYTestExecutable(_ url: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        && !isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: url.path)
+}
+
 @Test func ptyHasControllingTerminalAndAcceptsInput() async throws {
     let directory = tempDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    // SwiftPM builds the host executable alongside the test bundle.
-    var folder = Bundle.main.bundleURL
-    var helper: URL?
-    for _ in 0..<6 {
-        let candidate = folder.appendingPathComponent("DockHarbor")
-        if FileManager.default.isExecutableFile(atPath: candidate.path),
-           !candidate.hasDirectoryPath { helper = candidate; break }
-        folder.deleteLastPathComponent()
-    }
-    if helper == nil {
+    // make test supplies SwiftPM's actual product path (native or Swift Build).
+    // For direct swift test, SwiftPM also exposes the debug product through .build/debug.
+    let executable: URL
+    if let path = ProcessInfo.processInfo.environment["DOCKHARBOR_TEST_EXECUTABLE"] {
+        executable = URL(fileURLWithPath: path)
+    } else {
         let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let candidate = repository.appendingPathComponent(".build/out/Products/Debug/DockHarbor")
-        if FileManager.default.isExecutableFile(atPath: candidate.path) { helper = candidate }
+        var folder = Bundle.main.bundleURL
+        var candidates = [URL]()
+        for _ in 0..<6 {
+            candidates.append(folder.appendingPathComponent("DockHarbor"))
+            folder.deleteLastPathComponent()
+        }
+        candidates.append(repository.appendingPathComponent(".build/debug/DockHarbor"))
+        executable = try #require(candidates.first(where: isPTYTestExecutable),
+                                  "Could not find the built DockHarbor executable")
     }
-    let executable = try #require(helper)
+    try #require(isPTYTestExecutable(executable), "Missing executable at \(executable.path)")
     let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: executable)
     var tool = CLIToolManifest(id: "pty", title: "PTY", executable: "/bin/sh")
     tool.lifecycle = .pty

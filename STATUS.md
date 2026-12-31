@@ -225,3 +225,8 @@
 
 - 完成启动器与工具箱界面迭代、布局和交互回归修复，修正离散滚轮耦合增量重复取反。新增 TOOLBOX-ROADMAP.md，整理工具箱候选能力、实现边界及验收顺序。
 - 全量 make test 845/845 通过，无编译警告。固定签名 Release 已覆盖本机安装，辅助功能与屏幕录制授权保留。鼠标与触控板的实际滚动体验仍需设备验证。
+
+## CI 兼容修复（2026-12-31）
+
+- GitHub CI 使用 Swift 6.3.3，PTY 集成测试因固定 Swift Build 产物路径找不到宿主可执行文件而失败。make test 现在通过 SwiftPM 的 --show-bin-path 提供真实产物路径，直接 swift test 则兼容标准 debug 路径。PTY 控制终端、行输入和退出状态断言保留。
+- 本地使用 Xcode 工具链运行 make test，845/845 通过，无编译警告；直接运行 swift test --filter ptyHasControllingTerminalAndAcceptsInput 也通过。远端 CI 结果见本次提交对应 Actions 运行。
