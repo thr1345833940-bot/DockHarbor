@@ -8,7 +8,8 @@ extension AppDelegate: PreferencesActions {
     /// settings already say the Dock is not hidden — and this button is the rescue for exactly the
     /// case where they say so and the Dock is hidden anyway.
     func restoreSystemDock() {
-        systemDock.restoreNow()
+        guard !termination.isTerminating else { return }
+        guard systemDock.restoreNow() else { return }
         var updated = settings
         updated.suppressSystemDock = false
         updated.reserveScreenSpace = false

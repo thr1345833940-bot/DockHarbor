@@ -12,7 +12,8 @@ public protocol PreferencesStore: AnyObject, Sendable {
     func setBool(_ value: Bool?, forKey key: String)
     func setDouble(_ value: Double?, forKey key: String)
     func setString(_ value: String?, forKey key: String)
-    func synchronize()
+    @discardableResult
+    func synchronize() -> Bool
 }
 
 /// Reads and writes another application's preference domain via CoreFoundation.
@@ -58,7 +59,8 @@ public final class CFPreferencesStore: PreferencesStore, @unchecked Sendable {
         CFPreferencesSetAppValue(key as CFString, cf, domain)
     }
 
-    public func synchronize() {
+    @discardableResult
+    public func synchronize() -> Bool {
         CFPreferencesAppSynchronize(domain)
     }
 }
@@ -89,8 +91,10 @@ public final class InMemoryPreferencesStore: PreferencesStore, @unchecked Sendab
     public func setString(_ value: String?, forKey key: String) {
         lock.withLock { storage[key] = value }
     }
-    public func synchronize() {
+    @discardableResult
+    public func synchronize() -> Bool {
         lock.withLock { synchronizeCount += 1 }
+        return true
     }
     public var keys: Set<String> { lock.withLock { Set(storage.keys) } }
 }

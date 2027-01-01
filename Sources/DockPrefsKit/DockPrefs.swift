@@ -111,36 +111,39 @@ public struct DockPrefsSnapshot: Codable, Equatable, Sendable {
 }
 
 public protocol BackupStore: AnyObject, Sendable {
-    func loadBackup() -> DockPrefsSnapshot?
-    func saveBackup(_ snapshot: DockPrefsSnapshot?)
+    func loadBackup() throws -> DockPrefsSnapshot?
+    func saveBackup(_ snapshot: DockPrefsSnapshot?) throws
 }
 
-/// File-backed backup, written before the first preference change.
+/// File-backed backup. Only a genuinely absent file means there is no backup.
 public final class FileBackupStore: BackupStore, @unchecked Sendable {
     private let url: URL
     private let lock = NSLock()
 
     public init(url: URL) { self.url = url }
 
-    public func loadBackup() -> DockPrefsSnapshot? {
-        lock.withLock {
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(DockPrefsSnapshot.self, from: data)
+    public func loadBackup() throws -> DockPrefsSnapshot? {
+        try lock.withLock {
+            do {
+                return try JSONDecoder().decode(DockPrefsSnapshot.self, from: Data(contentsOf: url))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
         }
     }
 
-    public func saveBackup(_ snapshot: DockPrefsSnapshot?) {
-        lock.withLock {
+    public func saveBackup(_ snapshot: DockPrefsSnapshot?) throws {
+        try lock.withLock {
             guard let snapshot else {
-                try? FileManager.default.removeItem(at: url)
+                do { try FileManager.default.removeItem(at: url) }
+                catch let error as CocoaError where error.code == .fileNoSuchFile {}
                 return
             }
-            try? FileManager.default.createDirectory(
+            try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            guard let data = try? encoder.encode(snapshot) else { return }
-            try? data.write(to: url, options: .atomic)
+            try encoder.encode(snapshot).write(to: url, options: .atomic)
         }
     }
 }

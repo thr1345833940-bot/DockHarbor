@@ -20,9 +20,9 @@ private final class Counter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
 }
 
-@Test func suppressAppliesValuesAndRestartsDock() {
+@Test func suppressAppliesValuesAndRestartsDock() throws {
     let (suppressor, store, _, restarts) = makeSuppressor()
-    suppressor.suppress()
+    try suppressor.suppress()
 
     #expect(store.bool(forKey: DockPrefKey.autohide) == true)
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == 1000)
@@ -31,10 +31,10 @@ private final class Counter: @unchecked Sendable {
     #expect(restarts() == 1)
 }
 
-@Test func suppressCapturesTheUsersOriginalValues() {
+@Test func suppressCapturesTheUsersOriginalValues() throws {
     let (suppressor, _, backups, _) = makeSuppressor(
         initial: [DockPrefKey.autohide: false, DockPrefKey.autohideDelay: 0.5])
-    suppressor.suppress()
+    try suppressor.suppress()
 
     let backup = backups.loadBackup()
     #expect(backup?.autohide == false)
@@ -42,11 +42,11 @@ private final class Counter: @unchecked Sendable {
     #expect(backup?.cleanlyRestored == false)
 }
 
-@Test func restorePutsTheUsersValuesBack() {
+@Test func restorePutsTheUsersValuesBack() throws {
     let (suppressor, store, _, restarts) = makeSuppressor(
         initial: [DockPrefKey.autohide: false, DockPrefKey.autohideDelay: 0.5])
-    suppressor.suppress()
-    #expect(suppressor.restore())
+    try suppressor.suppress()
+    #expect(try suppressor.restore())
 
     #expect(store.bool(forKey: DockPrefKey.autohide) == false)
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == 0.5)
@@ -55,10 +55,10 @@ private final class Counter: @unchecked Sendable {
 
 /// A key that was absent must be *removed* on restore, not written back as an explicit value —
 /// otherwise we permanently freeze a system default the user never set.
-@Test func restoreRemovesKeysThatWereNotPresentBefore() {
+@Test func restoreRemovesKeysThatWereNotPresentBefore() throws {
     let (suppressor, store, _, _) = makeSuppressor()
-    suppressor.suppress()
-    suppressor.restore()
+    try suppressor.suppress()
+    try suppressor.restore()
 
     #expect(store.bool(forKey: DockPrefKey.autohide) == nil)
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == nil)
@@ -67,56 +67,56 @@ private final class Counter: @unchecked Sendable {
 
 /// Drift repair must not clobber the backup, or the user's real settings would be lost after the
 /// first time System Settings touches the Dock.
-@Test func repeatedSuppressionKeepsTheOriginalBackup() {
+@Test func repeatedSuppressionKeepsTheOriginalBackup() throws {
     let (suppressor, store, backups, _) = makeSuppressor(initial: [DockPrefKey.autohide: false])
-    suppressor.suppress()
+    try suppressor.suppress()
     store.setBool(false, forKey: DockPrefKey.autohide)   // user hits ⌥⌘D
     #expect(suppressor.hasDrifted())
-    suppressor.suppress()                                // watchdog repairs
+    try suppressor.suppress()                                // watchdog repairs
 
     #expect(backups.loadBackup()?.autohide == false)
     #expect(suppressor.isSuppressed)
 }
 
-@Test func restoreIsIdempotent() {
+@Test func restoreIsIdempotent() throws {
     let (suppressor, _, _, restarts) = makeSuppressor()
-    suppressor.suppress()
-    #expect(suppressor.restore())
-    #expect(suppressor.restore() == false)
+    try suppressor.suppress()
+    #expect(try suppressor.restore())
+    #expect(try suppressor.restore() == false)
     #expect(restarts() == 2)
 }
 
-@Test func restoreWithoutSuppressionDoesNothing() {
+@Test func restoreWithoutSuppressionDoesNothing() throws {
     let (suppressor, _, _, restarts) = makeSuppressor()
-    #expect(suppressor.restore() == false)
+    #expect(try suppressor.restore() == false)
     #expect(restarts() == 0)
 }
 
 /// The SIGKILL path: a dirty backup on disk at launch means the last run never restored.
-@Test func recoveryRestoresAfterAnUncleanExit() {
+@Test func recoveryRestoresAfterAnUncleanExit() throws {
     let dirty = DockPrefsSnapshot(autohide: false, autohideDelay: nil, cleanlyRestored: false)
     let (suppressor, store, _, _) = makeSuppressor(
         initial: [DockPrefKey.autohide: true, DockPrefKey.autohideDelay: 1000.0], backup: dirty)
 
-    #expect(suppressor.recoverIfNeeded(wantsSuppression: false))
+    #expect(try suppressor.recoverIfNeeded(wantsSuppression: false))
     #expect(store.bool(forKey: DockPrefKey.autohide) == false)
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == nil)
 }
 
-@Test func recoveryLeavesTheDockHiddenWhenTheUserStillWantsThat() {
+@Test func recoveryLeavesTheDockHiddenWhenTheUserStillWantsThat() throws {
     let dirty = DockPrefsSnapshot(autohide: false, cleanlyRestored: false)
     let (suppressor, store, backups, _) = makeSuppressor(
         initial: [DockPrefKey.autohide: true, DockPrefKey.autohideDelay: 1000.0], backup: dirty)
 
-    #expect(suppressor.recoverIfNeeded(wantsSuppression: true) == false)
+    #expect(try suppressor.recoverIfNeeded(wantsSuppression: true) == false)
     #expect(store.bool(forKey: DockPrefKey.autohide) == true)
     #expect(backups.loadBackup()?.cleanlyRestored == false)
 }
 
-@Test func recoveryIgnoresACleanBackup() {
+@Test func recoveryIgnoresACleanBackup() throws {
     let clean = DockPrefsSnapshot(autohide: false, cleanlyRestored: true)
     let (suppressor, _, _, restarts) = makeSuppressor(backup: clean)
-    #expect(suppressor.recoverIfNeeded(wantsSuppression: false) == false)
+    #expect(try suppressor.recoverIfNeeded(wantsSuppression: false) == false)
     #expect(restarts() == 0)
 }
 
@@ -126,13 +126,13 @@ private final class Counter: @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let store = FileBackupStore(url: dir.appendingPathComponent("dock-backup.json"))
-    #expect(store.loadBackup() == nil)
+    #expect(try store.loadBackup() == nil)
 
     let snapshot = DockPrefsSnapshot(
         autohide: true, autohideDelay: 0.25, autohideTimeModifier: nil, noBouncing: true,
         schema: DockPrefsSnapshot.currentSchema)
-    store.saveBackup(snapshot)
-    let loaded = store.loadBackup()
+    try store.saveBackup(snapshot)
+    let loaded = try store.loadBackup()
     #expect(loaded?.autohide == true)
     #expect(loaded?.autohideDelay == 0.25)
     #expect(loaded?.autohideTimeModifier == nil)
@@ -140,8 +140,8 @@ private final class Counter: @unchecked Sendable {
     #expect(loaded?.launchAnimation == nil)
     #expect(loaded?.schema == DockPrefsSnapshot.currentSchema)
 
-    store.saveBackup(nil)
-    #expect(store.loadBackup() == nil)
+    try store.saveBackup(nil)
+    #expect(try store.loadBackup() == nil)
 }
 
 /// A backup written before `schema` existed must still decode — it is exactly the file a user
@@ -154,7 +154,7 @@ private final class Counter: @unchecked Sendable {
     #expect(!snapshot.capturesBounceKeys)
 }
 
-@Test func dockProcessLookupFindsTheRunningDock() {
+@Test func dockProcessLookupFindsTheRunningDock() throws {
     // The Dock is always running in a normal user session; if this ever returns empty the restart
     // path is silently a no-op, which is the failure we most need to know about.
     #expect(!DockSuppressor.dockProcessIDs().isEmpty)
@@ -165,7 +165,7 @@ private final class Counter: @unchecked Sendable {
 /// Measured on macOS 26.6: the reservation the window server keeps for the Dock is exactly
 /// `tilesize + 20` points, and `defaults` accepts tile sizes below the 16pt floor the Dock's own
 /// slider enforces (4 → 24pt reserved).
-@Test func tileSizeMapsToReservedThickness() {
+@Test func tileSizeMapsToReservedThickness() throws {
     #expect(DockReservation.tileSize(forReservedThickness: 32) == 12)
     #expect(DockReservation.tileSize(forReservedThickness: 24) == 4)
     #expect(DockReservation.reservedThickness(forTileSize: 12) == 32)
@@ -176,10 +176,10 @@ private final class Counter: @unchecked Sendable {
 
 /// The parked Dock must stay *visible*: a hidden one gives its reservation up at its next re-layout,
 /// and only the Dock's own publications reach running apps. One restart, no second phase.
-@Test func parkLeavesTheDockVisibleOnTheBarsEdge() {
+@Test func parkLeavesTheDockVisibleOnTheBarsEdge() throws {
     let (suppressor, store, _, restarts) = makeSuppressor(
         initial: [DockPrefKey.orientation: "left", DockPrefKey.tilesize: 42.0])
-    suppressor.park(orientation: "bottom", tileSize: 12)
+    try suppressor.park(orientation: "bottom", tileSize: 12)
 
     #expect(store.string(forKey: DockPrefKey.orientation) == "bottom")
     #expect(store.double(forKey: DockPrefKey.tilesize) == 12)
@@ -192,9 +192,9 @@ private final class Counter: @unchecked Sendable {
 
 /// ⌥⌘D turns auto-hide back on, and a parked Dock that is hidden reserves nothing — so that is drift,
 /// as is anything moving it off the bar's edge or changing its size.
-@Test func parkedDockDriftsWhenMovedOrHidden() {
+@Test func parkedDockDriftsWhenMovedOrHidden() throws {
     let (suppressor, store, _, _) = makeSuppressor()
-    suppressor.park(orientation: "bottom", tileSize: 12)
+    try suppressor.park(orientation: "bottom", tileSize: 12)
     #expect(!suppressor.isParked(orientation: "left", tileSize: 12))
     #expect(!suppressor.isParked(orientation: "bottom", tileSize: 16))
 
@@ -202,11 +202,11 @@ private final class Counter: @unchecked Sendable {
     #expect(!suppressor.isParked(orientation: "bottom", tileSize: 12))
 }
 
-@Test func restoreUndoesEverythingParkingWrote() {
+@Test func restoreUndoesEverythingParkingWrote() throws {
     let (suppressor, store, _, _) = makeSuppressor(
         initial: [DockPrefKey.orientation: "left", DockPrefKey.tilesize: 42.0, DockPrefKey.autohide: false])
-    suppressor.park(orientation: "bottom", tileSize: 12)
-    #expect(suppressor.restore())
+    try suppressor.park(orientation: "bottom", tileSize: 12)
+    #expect(try suppressor.restore())
 
     #expect(store.string(forKey: DockPrefKey.orientation) == "left")
     #expect(store.double(forKey: DockPrefKey.tilesize) == 42)
@@ -218,12 +218,12 @@ private final class Counter: @unchecked Sendable {
 
 /// Moving between hidden and parked is one episode: the backup captured first must survive, or
 /// restore would put the user back to *our* Dock position.
-@Test func switchingModesKeepsOneBackup() {
+@Test func switchingModesKeepsOneBackup() throws {
     let (suppressor, _, backups, _) = makeSuppressor(
         initial: [DockPrefKey.orientation: "right", DockPrefKey.tilesize: 64.0])
-    suppressor.park(orientation: "bottom", tileSize: 12)
-    suppressor.suppress()
-    suppressor.park(orientation: "left", tileSize: 12)
+    try suppressor.park(orientation: "bottom", tileSize: 12)
+    try suppressor.suppress()
+    try suppressor.park(orientation: "left", tileSize: 12)
 
     let backup = backups.loadBackup()
     #expect(backup?.orientation == "right")
@@ -232,11 +232,11 @@ private final class Counter: @unchecked Sendable {
 
 /// A backup left dirty by a version that never wrote the bounce keys is brought up to date before
 /// they are written, so it is the user's own values that come back.
-@Test func legacyBackupCapturesBounceKeysBeforeParking() {
+@Test func legacyBackupCapturesBounceKeysBeforeParking() throws {
     let legacy = DockPrefsSnapshot(autohide: false, orientation: "left", cleanlyRestored: false)
     let (suppressor, store, backups, _) = makeSuppressor(
         initial: [DockPrefKey.launchAnimation: false], backup: legacy)
-    suppressor.park(orientation: "bottom", tileSize: 12)
+    try suppressor.park(orientation: "bottom", tileSize: 12)
 
     let upgraded = backups.loadBackup()
     #expect(upgraded?.schema == DockPrefsSnapshot.currentSchema)
@@ -244,25 +244,25 @@ private final class Counter: @unchecked Sendable {
     #expect(upgraded?.noBouncing == nil)
     #expect(upgraded?.orientation == "left")
 
-    suppressor.restore()
+    try suppressor.restore()
     #expect(store.bool(forKey: DockPrefKey.launchAnimation) == false)
     #expect(store.bool(forKey: DockPrefKey.noBouncing) == nil)
 }
 
 /// Restoring a legacy backup must not touch keys it never captured: its `nil` there means
 /// "unknown", and removing them would erase a value the user set themselves.
-@Test func legacyBackupRestoreLeavesBounceKeysAlone() {
+@Test func legacyBackupRestoreLeavesBounceKeysAlone() throws {
     let legacy = DockPrefsSnapshot(autohide: false, cleanlyRestored: false)
     let (suppressor, store, _, _) = makeSuppressor(
         initial: [DockPrefKey.autohide: true, DockPrefKey.launchAnimation: false], backup: legacy)
 
-    #expect(suppressor.recoverIfNeeded(wantsSuppression: false))
+    #expect(try suppressor.recoverIfNeeded(wantsSuppression: false))
     #expect(store.bool(forKey: DockPrefKey.autohide) == false)
     #expect(store.bool(forKey: DockPrefKey.launchAnimation) == false)
 }
 
 @Test(arguments: [false, true])
-func freshBackupCleansPairedSuppressionValues(parkingFirst: Bool) {
+func freshBackupCleansPairedSuppressionValues(parkingFirst: Bool) throws {
     let (suppressor, store, _, _) = makeSuppressor(initial: [
         DockPrefKey.autohide: false,
         DockPrefKey.autohideDelay: 1000.0,
@@ -271,45 +271,45 @@ func freshBackupCleansPairedSuppressionValues(parkingFirst: Bool) {
         DockPrefKey.orientation: "bottom",
     ])
     if parkingFirst {
-        suppressor.park(orientation: "left", tileSize: 20, restartingDock: false)
+        try suppressor.park(orientation: "left", tileSize: 20, restartingDock: false)
     } else {
-        suppressor.suppress(restartingDock: false)
+        try suppressor.suppress(restartingDock: false)
     }
-    #expect(suppressor.restore(restartingDock: false))
+    #expect(try suppressor.restore(restartingDock: false))
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == nil)
     #expect(store.double(forKey: DockPrefKey.autohideTimeModifier) == nil)
     #expect(store.double(forKey: DockPrefKey.tilesize) == nil)
 }
 
-@Test func smallUserTileAndLongDelayWithoutMatchingSignatureArePreserved() {
+@Test func smallUserTileAndLongDelayWithoutMatchingSignatureArePreserved() throws {
     let (suppressor, store, _, _) = makeSuppressor(initial: [
         DockPrefKey.tilesize: 6.0, DockPrefKey.autohideDelay: 1000.0,
         DockPrefKey.autohideTimeModifier: 0.5,
     ])
-    suppressor.suppress(restartingDock: false)
-    suppressor.restore(restartingDock: false)
+    try suppressor.suppress(restartingDock: false)
+    try suppressor.restore(restartingDock: false)
     #expect(store.double(forKey: DockPrefKey.tilesize) == 6)
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == 1000)
     #expect(store.double(forKey: DockPrefKey.autohideTimeModifier) == 0.5)
 }
 
-@Test func existingDirtyBackupIsNeverRewrittenByCleanup() {
+@Test func existingDirtyBackupIsNeverRewrittenByCleanup() throws {
     let original = DockPrefsSnapshot(autohide: false, autohideDelay: 1000,
         autohideTimeModifier: 0, tilesize: 6, schema: DockPrefsSnapshot.currentSchema)
     let (suppressor, _, backups, _) = makeSuppressor(backup: original)
-    suppressor.park(orientation: "bottom", tileSize: 12, restartingDock: false)
-    suppressor.suppress(restartingDock: false)
+    try suppressor.park(orientation: "bottom", tileSize: 12, restartingDock: false)
+    try suppressor.suppress(restartingDock: false)
     #expect(backups.loadBackup() == original)
 }
 
-@Test func switchingFromParkToSuppressRestoresParkingOnlyKeys() {
+@Test func switchingFromParkToSuppressRestoresParkingOnlyKeys() throws {
     let (suppressor, store, backups, _) = makeSuppressor(initial: [
         DockPrefKey.orientation: "left", DockPrefKey.tilesize: 42.0,
         DockPrefKey.launchAnimation: true, DockPrefKey.noBouncing: false,
     ])
-    suppressor.park(orientation: "bottom", tileSize: 12, restartingDock: false)
+    try suppressor.park(orientation: "bottom", tileSize: 12, restartingDock: false)
     let original = backups.loadBackup()
-    suppressor.suppress(restartingDock: false)
+    try suppressor.suppress(restartingDock: false)
     #expect(backups.loadBackup() == original)
     #expect(store.string(forKey: DockPrefKey.orientation) == "left")
     #expect(store.double(forKey: DockPrefKey.tilesize) == 42)
@@ -318,21 +318,21 @@ func freshBackupCleansPairedSuppressionValues(parkingFirst: Bool) {
     #expect(suppressor.isSuppressed)
 }
 
-@Test func watchdogDetectsPartialPreferenceDrift() {
+@Test func watchdogDetectsPartialPreferenceDrift() throws {
     let (suppressor, store, _, _) = makeSuppressor()
-    suppressor.suppress(restartingDock: false)
+    try suppressor.suppress(restartingDock: false)
     store.setDouble(1, forKey: DockPrefKey.autohideTimeModifier)
     #expect(suppressor.hasDrifted())
-    suppressor.park(orientation: "bottom", tileSize: 20, restartingDock: false)
+    try suppressor.park(orientation: "bottom", tileSize: 20, restartingDock: false)
     store.setBool(false, forKey: DockPrefKey.noBouncing)
     #expect(!suppressor.isParked(orientation: "bottom", tileSize: 20))
 }
 
-@Test func restoreCleansOldSuppressionDelayWithoutGuessingOtherValues() {
+@Test func restoreCleansOldSuppressionDelayWithoutGuessingOtherValues() throws {
     let dirty = DockPrefsSnapshot(autohide: false, autohideDelay: 1000, orientation: "bottom",
         tilesize: 31, noBouncing: true, schema: DockPrefsSnapshot.currentSchema)
     let (suppressor, store, _, _) = makeSuppressor(backup: dirty)
-    #expect(suppressor.restore(restartingDock: false))
+    #expect(try suppressor.restore(restartingDock: false))
     #expect(store.double(forKey: DockPrefKey.autohideDelay) == nil)
     #expect(store.double(forKey: DockPrefKey.tilesize) == 31)
     #expect(store.bool(forKey: DockPrefKey.noBouncing) == true)

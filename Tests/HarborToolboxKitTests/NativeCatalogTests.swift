@@ -203,3 +203,20 @@ private final class NativeFixture {
     #expect(claims == 0)
     #expect(failures.count == 2)
 }
+
+@MainActor
+@Test func inputShutdownClearsAllClaimsAndRejectsLateReconfiguration() {
+    var applied: [InputInterceptHub.Options] = []
+    let coordinator = ToolboxInputCoordinator { options in
+        applied.append(options)
+        return true
+    }
+    #expect(coordinator.claim("keyboard", .init(keyboardUntil: 50)))
+    #expect(coordinator.claim("scroll", .init(reverseVertical: true)))
+    coordinator.shutdown()
+    #expect(applied.last?.mask == 0)
+    #expect(!coordinator.claim("late", .init(keyboardUntil: 80)))
+    coordinator.release("keyboard")
+    coordinator.lockExpired()
+    #expect(applied.last?.mask == 0)
+}

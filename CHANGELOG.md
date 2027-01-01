@@ -5,6 +5,16 @@ All notable changes to DockHarbor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - Unreleased
+
+### Fixed
+
+- Coordinate AppKit termination replies in the modal run loop, including POSIX signal requests.
+- Freeze Dock suppression and input interception during shutdown; use an independent signal queue with a bounded emergency deadline.
+- Preserve the Dock backup on persistence, preferences synchronization or restart failure.
+- Serialize GUI and offline rescue ownership, wait for the previous app to exit before relaunching, and expose an explicit visibility reset.
+- Cover signal, modal, CLI/PTY, timeout, and backup fault scenarios with isolated regression tests.
+
 ## [0.1.0] - 2026-12-31
 
 First milestone release of DockHarbor — a native macOS 15+ Dock replacement built with Swift 6, AppKit, and SwiftUI.

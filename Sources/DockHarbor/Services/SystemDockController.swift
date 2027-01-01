@@ -3,20 +3,18 @@ import DockPrefsKit
 
 /// Owns the system Dock's fate for the lifetime of the process.
 ///
-/// The contract: whatever happens to us, the user's Dock comes back. Every exit path restores, and a
-/// backup left dirty on disk is treated on the next launch as proof we were killed mid-flight.
+/// Graceful quit restores the Dock. A dirty backup survives forced termination for recovery.
 @MainActor
 final class SystemDockController {
     private let suppressor: DockSuppressor
     private var watchdog: Poll?
-    private var signalSources: [DispatchSourceSignal] = []
     private var lastRepair: Date = .distantPast
     private var lastRequest: Request?
 
     var onDockRestart: (() -> Void)?
-    var onTerminationRequested: (() -> Void)?
 
     private(set) var isEnabled = false
+    private(set) var isTerminating = false
 
     /// What the bar wants from the system Dock. Compared as a whole so a change to any part
     /// re-applies, and so the watchdog can repeat the exact same request.
@@ -29,41 +27,48 @@ final class SystemDockController {
         var tileSize: Double { DockReservation.tileSize(forReservedThickness: Double(thickness)) }
     }
 
-    init(backupURL: URL) {
-        suppressor = DockSuppressor(backups: FileBackupStore(url: backupURL))
-        atexitSuppressor = suppressor
-        atexit(restoreDockAtExit)
+    convenience init(backupURL: URL) {
+        self.init(suppressor: DockSuppressor(backups: FileBackupStore(url: backupURL)))
+    }
+
+    init(suppressor: DockSuppressor) {
+        self.suppressor = suppressor
     }
 
     /// Launch-time recovery, before we do anything else.
     func recoverIfNeeded(wantsSuppression: Bool) {
-        if suppressor.recoverIfNeeded(wantsSuppression: wantsSuppression) {
-            NSLog("DockHarbor: restored the system Dock after an unclean exit")
+        do {
+            if try suppressor.recoverIfNeeded(wantsSuppression: wantsSuppression) {
+                NSLog("DockHarbor: restored the system Dock after an unclean exit")
+            }
+        } catch {
+            NSLog("DockHarbor: Dock recovery failed: %@", error.localizedDescription)
         }
     }
 
     func apply(_ request: Request) {
-        guard request != lastRequest else { return }
-        lastRequest = request
-
+        guard !isTerminating, request != lastRequest else { return }
         guard request.enabled else {
-            stopWatchdog()
-            isEnabled = false
-            suppressor.restore()
+            if restoreNow() { lastRequest = request }
             return
         }
 
-        isEnabled = true
-        if request.reserveSpace {
-            // Parked visible under the bar rather than hidden. A hidden Dock's reservation lasts
-            // only until its next re-layout — the next app to launch or quit — and nothing but the
-            // Dock itself can publish one that running apps will hear about. See DockParkingValues.
-            suppressor.park(orientation: request.edge.dockOrientation, tileSize: request.tileSize)
-        } else {
-            suppressor.suppress()
+        do {
+            if request.reserveSpace {
+                try suppressor.park(orientation: request.edge.dockOrientation, tileSize: request.tileSize)
+            } else {
+                try suppressor.suppress()
+            }
+            lastRequest = request
+            isEnabled = true
+            onDockRestart?()
+            startWatchdog()
+        } catch {
+            NSLog("DockHarbor: cannot apply Dock preferences: %@", error.localizedDescription)
+            // A failed synchronization may have changed some preferences. Preserve the
+            // backup and attempt rollback before advertising that the Dock is suppressed.
+            restoreNow()
         }
-        onDockRestart?()
-        startWatchdog()
     }
 
     /// Check immediately after wake even if a repair ran before sleep.
@@ -72,11 +77,23 @@ final class SystemDockController {
     }
 
     /// Explicit rescue from the status menu, and the path taken on quit.
-    func restoreNow() {
+    @discardableResult
+    func restoreNow() -> Bool {
         stopWatchdog()
         isEnabled = false
         lastRequest = nil
-        suppressor.restore()
+        do {
+            try suppressor.restore()
+            return true
+        } catch {
+            NSLog("DockHarbor: Dock restore failed: %@", error.localizedDescription)
+            return false
+        }
+    }
+
+    func beginTermination() {
+        isTerminating = true
+        stopWatchdog()
     }
 
     // MARK: - Watchdog
@@ -104,7 +121,7 @@ final class SystemDockController {
     }
 
     private func repairIfDrifted(bypassCooldown: Bool = false) {
-        guard isEnabled, let request = lastRequest, hasDrifted(from: request) else { return }
+        guard !isTerminating, isEnabled, let request = lastRequest, hasDrifted(from: request) else { return }
         guard bypassCooldown || Date().timeIntervalSince(lastRepair) > 30 else { return }
         lastRepair = Date()
         // Re-run the whole request: in reserved-space mode the orientation and tile size matter as
@@ -114,32 +131,4 @@ final class SystemDockController {
         NSLog("DockHarbor: Dock preferences drifted; re-applied")
     }
 
-    // MARK: - Termination
-
-    /// `DispatchSource` signal handling rather than `sigaction`, precisely so the handler can do
-    /// real work (writing preferences) instead of being limited to async-signal-safe calls.
-    func installTerminationHandlers() {
-        for number in [SIGTERM, SIGINT, SIGHUP] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.restoreNow()
-                    if let terminate = self?.onTerminationRequested { terminate() }
-                    else { exit(0) }
-                }
-            }
-            source.resume()
-            signalSources.append(source)
-        }
-    }
-}
-
-// `atexit` takes a C function pointer and cannot capture context, so the suppressor is reachable
-// through a file-scope global. DockSuppressor is internally locked, so this is safe to touch from
-// whatever thread is unwinding.
-private nonisolated(unsafe) var atexitSuppressor: DockSuppressor?
-
-private func restoreDockAtExit() {
-    atexitSuppressor?.restore()
 }

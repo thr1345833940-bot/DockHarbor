@@ -1,4 +1,4 @@
-.PHONY: build app run stop test restore-dock package update-key clean docs
+.PHONY: build app run stop test restore-dock reset-dock package update-key clean docs
 
 build:
 	swift build
@@ -13,7 +13,7 @@ run: stop
 	@APP=$$(Scripts/build-app.sh release) && open "$$APP" && echo "launched $$APP"
 
 stop:
-	@pkill -x DockHarbor 2>/dev/null || true
+	@swift run -c release DockHarbor --stop-running
 
 # Signed, notarised DMG. Needs SIGN_IDENTITY (and NOTARY_PROFILE or NOTARY_KEY to notarise).
 # Distribution packaging is run locally with the credentials described in Scripts/package.sh.
@@ -28,6 +28,10 @@ update-key:
 # Rescue path: puts the system Dock back without launching the UI.
 restore-dock:
 	@swift run -c release DockHarbor --restore-dock
+
+# Explicit visibility reset; existing backup is preserved.
+reset-dock:
+	@swift run -c release DockHarbor --reset-dock
 
 clean:
 	rm -rf .build

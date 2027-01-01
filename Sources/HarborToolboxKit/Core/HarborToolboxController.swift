@@ -126,7 +126,7 @@ public final class HarborToolboxController: ObservableObject {
     }
 
     public func setPanelVisible(_ visible: Bool) {
-        guard self.visible != visible else { return }
+        guard !shuttingDown, self.visible != visible else { return }
         self.visible = visible
         if visible { refresh() }
         else {
@@ -307,6 +307,7 @@ public final class HarborToolboxController: ObservableObject {
     }
 
     func start(_ tool: CLIToolManifest) {
+        guard !shuttingDown else { return }
         let args = resolvedArguments(tool)
         engine.start(tool, arguments: args, path: settings.path)
     }
@@ -323,6 +324,7 @@ public final class HarborToolboxController: ObservableObject {
     }
     func stop(_ id: String) { engine.stop(id) }
     func restart(_ tool: CLIToolManifest) {
+        guard !shuttingDown else { return }
         if snapshots[tool.id]?.state.active == true { engine.restart(tool, arguments: resolvedArguments(tool), path: settings.path) }
         else { start(tool) }
     }
@@ -388,6 +390,7 @@ public final class HarborToolboxController: ObservableObject {
     }
 
     func runTrial(_ tool: CLIToolManifest) {
+        guard !shuttingDown else { return }
         guard !trialRunning else { return }
         endTrial()
         var temporary = tool
@@ -433,7 +436,7 @@ public final class HarborToolboxController: ObservableObject {
         }
     }
     func syncPath() {
-        guard !syncingPath else { return }
+        guard !shuttingDown, !syncingPath else { return }
         syncingPath = true
         var tool = CLIToolManifest(id: syncID, title: "PATH", executable: "/bin/zsh")
         if let user = getpwuid(getuid()), let shell = user.pointee.pw_shell {
@@ -536,14 +539,19 @@ public final class HarborToolboxController: ObservableObject {
         ToolboxSettingsView(controller: self, shortcutEditor: shortcutEditor)
     }
 
-    public func shutdown(completion: @escaping @Sendable () -> Void) {
+    public func prepareForShutdown() {
+        guard !shuttingDown else { return }
         shuttingDown = true
         visible = false
         refreshTimer?.invalidate(); refreshTimer = nil
-        registry.stop()
-        nativeCatalog.shutdown()
         inputCoordinator.shutdown()
         keyboardLocked = false
+        registry.stop()
+        nativeCatalog.shutdown()
+    }
+
+    public func shutdown(completion: @escaping @Sendable () -> Void) {
+        prepareForShutdown()
         engine.shutdown(completion: completion)
     }
 }

@@ -4,6 +4,7 @@ import Foundation
 /// the previously working configuration when possible; a broken tap invalidates its owners.
 @MainActor
 final class ToolboxInputCoordinator {
+    private var shuttingDown = false
     private var claims: [String: InputInterceptHub.Options] = [:]
     private let configure: (InputInterceptHub.Options) -> Bool
     var onLost: ((Set<String>, Bool) -> Void)?
@@ -20,6 +21,7 @@ final class ToolboxInputCoordinator {
     }
 
     func claim(_ id: String, _ options: InputInterceptHub.Options) -> Bool {
+        guard !shuttingDown else { return false }
         // A keyboard lock has one deadline and a single recovery UI. Composite tools use
         // the registered keyboard-lock tool rather than creating a competing lock lease.
         if options.keyboardUntil != nil && claims.contains(where: { $0.key != id && $0.value.keyboardUntil != nil }) {
@@ -56,6 +58,7 @@ final class ToolboxInputCoordinator {
     }
 
     func shutdown() {
+        shuttingDown = true
         claims.removeAll()
         _ = configure(.init())
     }

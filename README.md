@@ -55,11 +55,13 @@ The build prints the path to `DockHarbor.app`. Copy it to `~/Applications` or `/
 
 ### Restoring the System Dock
 
-Restore the macOS Dock at any time from **Settings ▸ System Dock ▸ Restore the System Dock Now**, or from a terminal without launching the UI:
+Restore the macOS Dock at any time from **Settings ▸ System Dock ▸ Restore the System Dock Now**, or quit DockHarbor and restore the saved backup from a terminal:
 
 ```sh
 make restore-dock
 ```
+
+The offline command refuses to change preferences while DockHarbor owns the support directory. If the backup is missing or unreadable, `make reset-dock` explicitly resets visibility and reveal timings while preserving any backup file.
 
 ### Local Preview of the Multilingual Site
 

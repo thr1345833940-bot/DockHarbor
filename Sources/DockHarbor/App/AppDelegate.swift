@@ -30,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let catalog = AppCatalogService()
     var recents: RecentAppsService!
     var launcher: LauncherPanelController!
-    private var toolboxTerminationPending = false
+    let termination = TerminationCoordinator()
+    private var launchCompleted = false
+    private var signalTerminationRequested = false
     let windows = WindowService()
     let recentDocuments = RecentDocumentsService()
     let previews = WindowPreviewService()
@@ -70,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         systemDock = SystemDockController(backupURL: persistence.dockBackupURL)
         systemDock.recoverIfNeeded(wantsSuppression: settings.suppressSystemDock)
-        systemDock.installTerminationHandlers()
 
         running = RunningAppsService()
         windowClearance.eligiblePIDs = { [weak self] in self?.running.visibleRegularPIDs ?? [] }
@@ -242,7 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settings.hasCompletedOnboarding { presentOnboarding() }
         // Last, so a Shortcuts action that launched us waits until there is a bar to act on.
         ScriptRunner.perform = { [weak self] command in self?.run([command]) }
-        systemDock.onTerminationRequested = { NSApp.terminate(nil) }
+        launchCompleted = true
+        if signalTerminationRequested { requestSignalTermination() }
     }
 
     private func presentOnboarding() {
@@ -291,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Carries out commands from a URL or a Shortcuts action. A Shortcuts action runs with DockHarbor in
     /// the background, so there the front is never taken and nothing needs giving back.
     private func run(_ commands: [ScriptCommand]) {
+        guard !termination.isTerminating else { return }
         let returnTo = lastOtherApp
         for command in commands { perform(command, returningTo: returnTo) }
         if !commands.contains(where: \.takesKeyboard), NSApp.isActive, let returnTo, !returnTo.isTerminated {
@@ -329,38 +332,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let toolbox = launcher?.toolbox else { return .terminateNow }
-        guard !toolboxTerminationPending else { return .terminateLater }
-        toolboxTerminationPending = true
-        toolbox.shutdown {
-            Task { @MainActor in NSApp.reply(toApplicationShouldTerminate: true) }
+    func requestSignalTermination() {
+        guard !termination.isTerminating else { return }
+        guard launchCompleted else { signalTerminationRequested = true; return }
+        beginTermination()
+        NSApp.terminate(nil)
+    }
+
+    private func beginTermination() {
+        termination.begin { completion in
+            systemDock?.beginTermination()
+            for observer in dockWorkspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+            dockWorkspaceObservers.removeAll()
+            if let dockScreenObserver { NotificationCenter.default.removeObserver(dockScreenObserver) }
+            dockScreenObserver = nil
+            fullScreen?.onChange = nil
+
+            // Release global input before the Dock's potentially blocking preference I/O.
+            launcher?.toolbox?.prepareForShutdown()
+            hotKey.unregisterAll()
+            rightCommand.stop()
+            modifiers.setChords([:])
+            systemDock?.restoreNow()
+
+            if let toolbox = launcher?.toolbox { toolbox.shutdown(completion: completion) }
+            else { completion() }
         }
-        return .terminateLater
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        beginTermination()
+        return termination.reply()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        for observer in dockWorkspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        if let dockScreenObserver { NotificationCenter.default.removeObserver(dockScreenObserver) }
-        systemDock.restoreNow()
-        trashWatcher.stop()
-        running.stop()
-        badgeService.stop()
-        iconOverrides.stop()
-        progressService.stop()
+        termination.willTerminate()
+        // Retry a failed restoration while the independent deadline remains armed.
+        systemDock?.restoreNow()
+        trashWatcher?.stop()
+        running?.stop()
+        badgeService?.stop()
+        iconOverrides?.stop()
+        progressService?.stop()
         fileProgress.stop()
         spaceWindows.stop()
         accessoryApps.stop()
         windowClearance.stop()
-        windowInfo.stopObserving()
-        hotKey.unregisterAll()
-        modifiers.setChords([:])
+        windowInfo?.stopObserving()
         activity.setEnabled(false)
         hiddenApps.close()
-        coordinator.closeAll()
+        coordinator?.closeAll()
     }
 
     func refresh() {
+        guard !termination.isTerminating else { return }
         launcher.source = settings.appsMenuSource
         launcher.showsSystemItems = settings.showSystemItems
         // Only the folders actually on the bar are watched: a folder with no cell has nowhere to
@@ -381,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func apply(_ newSettings: Settings) {
+        guard !termination.isTerminating else { return }
         hiddenApps.close()
         settings = newSettings
         // Before saving: a bar that is none of the shipped designs *is* the Custom one, and this is
@@ -407,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applyHotKeys() {
+        guard !termination.isTerminating else { return }
         // Nothing to watch for unless at least one overlay is switched on, so the poll stops with
         // the last of them. Outside the suspension: holding the chord while recording should still
         // show which number is which.
@@ -548,6 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// covers it, and a bar that slides away has no business holding space open anyway — the system
     /// Dock gives its space back when it auto-hides, too.
     private func applyDockRequest() {
+        guard !termination.isTerminating else { return }
         let primary = coordinator?.menuBarDisplaySettings ?? settings
         let visibleFullScreen: Bool
         if settings.screenMode == .menuBarScreen {
@@ -562,13 +590,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             screenMode: settings.screenMode, displayCount: NSScreen.screens.count,
             thickness: primary.totalThickness, barMayHide: barMayHide)
         let parksDock = settings.suppressSystemDock && settings.reserveScreenSpace && limitation == nil && uniformCoverage
-        coordinator?.setCoveringParkedDock(parksDock)
         systemDock.apply(SystemDockController.Request(
             enabled: settings.suppressSystemDock,
             reserveSpace: parksDock,
             edge: primary.edge,
             thickness: primary.totalThickness
         ))
+        coordinator?.setCoveringParkedDock(parksDock && systemDock.isEnabled)
     }
 
     private func observeDockEnvironment() {
@@ -612,6 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func reassertBarsAfterDockChange() {
+        guard !termination.isTerminating else { return }
         coordinator?.reassertWindowOrder()
     }
 }

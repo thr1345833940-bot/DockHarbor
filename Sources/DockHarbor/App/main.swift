@@ -6,23 +6,70 @@ if CommandLine.arguments.dropFirst().first == "--harbor-toolbox-pty-child" {
     ToolboxPTYChild.run(arguments: Array(CommandLine.arguments.dropFirst(2)))
 }
 
+#if DEBUG
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--termination-probe" {
+    let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+    guard let ownership = try? InstanceOwnership(directory: directory) else { exit(3) }
+    let application = NSApplication.shared
+    let probe = TerminationProbe(directory: directory, mode: CommandLine.arguments[3])
+    application.delegate = probe
+    application.setActivationPolicy(.accessory)
+    withExtendedLifetime((ownership, probe)) { application.run() }
+    exit(0)
+}
+#endif
+
 /// Rescue path, documented in the README: `DockHarbor --restore-dock` puts the system Dock back without
 /// launching the UI, so a user can recover even after deleting the app.
-if CommandLine.arguments.contains("--restore-dock") {
-    let support = SupportDirectory.url.appendingPathComponent("dock-backup.json")
+if CommandLine.arguments.contains("--restore-dock") || CommandLine.arguments.contains("--reset-dock") {
+    do {
+        let ownership = try InstanceOwnership.acquireLiveDirectory()
+        try withExtendedLifetime(ownership) {
+            let backups = FileBackupStore(url: SupportDirectory.url.appendingPathComponent("dock-backup.json"))
+            let suppressor = DockSuppressor(backups: backups)
+            if CommandLine.arguments.contains("--reset-dock") {
+                // Explicit visibility reset preserves any backup for later recovery.
+                let store = CFPreferencesStore()
+                store.setBool(false, forKey: DockPrefKey.autohide)
+                store.setDouble(nil, forKey: DockPrefKey.autohideDelay)
+                store.setDouble(nil, forKey: DockPrefKey.autohideTimeModifier)
+                guard store.synchronize() else { throw DockPreferenceError.synchronizationFailed }
+                try DockSuppressor.terminateDockProcess()
+                print("Reset the Dock to visible with default timings. Existing backup preserved.")
+            } else if try suppressor.restore() {
+                print("Restored your Dock preferences from the backup.")
+            } else {
+                print("No pending Dock backup to restore. Use --reset-dock to explicitly reset visibility.")
+            }
+        }
+    } catch {
+        FileHandle.standardError.write(Data("DockHarbor: rescue failed. Quit the running app first, or inspect the backup. \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    exit(0)
+}
 
-    let suppressor = DockSuppressor(backups: FileBackupStore(url: support))
-    if suppressor.restore() {
-        print("Restored your Dock preferences from the backup.")
-    } else {
-        // No usable backup — un-hide unconditionally rather than leaving the user stuck.
-        let store = CFPreferencesStore()
-        store.setBool(false, forKey: DockPrefKey.autohide)
-        store.setDouble(nil, forKey: DockPrefKey.autohideDelay)
-        store.setDouble(nil, forKey: DockPrefKey.autohideTimeModifier)
-        store.synchronize()
-        DockSuppressor.terminateDockProcess()
-        print("No backup found; reset the Dock to visible with default timings.")
+if CommandLine.arguments.contains("--stop-running") {
+    let apps = InstanceOwnership.otherRunningApplications().map { (app: $0, pid: $0.processIdentifier) }
+    for instance in apps { _ = instance.app.terminate() }
+    let deadline = ProcessInfo.processInfo.systemUptime + 8
+    func exited(_ instance: (app: NSRunningApplication, pid: pid_t)) -> Bool {
+        instance.app.isTerminated && instance.pid > 0 && kill(instance.pid, 0) == -1 && errno == ESRCH
+    }
+    while !apps.allSatisfy(exited) && ProcessInfo.processInfo.systemUptime < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    guard apps.allSatisfy(exited) else {
+        FileHandle.standardError.write(Data("DockHarbor did not quit. Inspect the existing process before relaunching.\n".utf8))
+        exit(1)
+    }
+    // An unregistered or terminating process may still own the directory.
+    do {
+        let ownership = try InstanceOwnership.acquireLiveDirectory()
+        withExtendedLifetime(ownership) {}
+    } catch {
+        FileHandle.standardError.write(Data("DockHarbor still owns the support directory.\n".utf8))
+        exit(1)
     }
     exit(0)
 }
@@ -161,9 +208,18 @@ if CommandLine.arguments.contains("--diagnose-recents") {
     exit(0)
 }
 
+let ownership: InstanceOwnership
+do {
+    ownership = try InstanceOwnership.acquireLiveDirectory()
+} catch {
+    FileHandle.standardError.write(Data("DockHarbor cannot acquire its support directory: \(error.localizedDescription)\n".utf8))
+    exit(1)
+}
+
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate
+delegate.termination.installSignals { [weak delegate] in delegate?.requestSignalTermination() }
 // Agent: no Dock tile of our own, no menu bar, never steals focus.
 application.setActivationPolicy(.accessory)
-application.run()
+withExtendedLifetime(ownership) { application.run() }
