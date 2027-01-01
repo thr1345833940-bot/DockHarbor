@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import CoreGraphics
+import os
 @testable import HarborToolboxKit
 
 private func tempDirectory() -> URL {
@@ -37,28 +38,113 @@ private func waitFor(_ engine: ManagedProcessEngine, id: String, _ predicate: (T
     #expect(log.bytes.count == 32)
 }
 
-@MainActor
-@Test func discreteScrollReversesAxesButNeverContinuousScroll() throws {
+struct TH04ScrollCase: Sendable, CustomTestStringConvertible {
+    let label: String
+    let continuous: Int64
+    let reverseVertical: Bool
+    let reverseHorizontal: Bool
+    let expectNegateY: Bool
+    let expectNegateX: Bool
+    var testDescription: String { label }
+}
+
+@Test(arguments: [
+    TH04ScrollCase(label: "discrete-both", continuous: 0, reverseVertical: true, reverseHorizontal: true, expectNegateY: true, expectNegateX: true),
+    TH04ScrollCase(label: "discrete-vertical-only", continuous: 0, reverseVertical: true, reverseHorizontal: false, expectNegateY: true, expectNegateX: false),
+    TH04ScrollCase(label: "continuous-both", continuous: 1, reverseVertical: true, reverseHorizontal: true, expectNegateY: false, expectNegateX: false),
+    TH04ScrollCase(label: "discrete-disabled", continuous: 0, reverseVertical: false, reverseHorizontal: true, expectNegateY: false, expectNegateX: false),
+])
+func TH04ScrollFields(_ row: TH04ScrollCase) throws {
     let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: -2, wheel3: 0))
-    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
-    let fixedYBefore = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1)
-    let pointYBefore = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
-    let fixedXBefore = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2)
-    let pointXBefore = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: row.continuous)
+    let deltaY = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+    let fixedY = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1)
+    let pointY = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+    let deltaX = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
+    let fixedX = event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2)
+    let pointX = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
 
-    InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
-    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
-    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == -fixedYBefore)
-    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -pointYBefore)
-    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == 2)
-    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2) == -fixedXBefore)
-    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == -pointXBefore)
+    let session = InputInterceptHub.Session(
+        options: .init(reverseVertical: row.reverseVertical, reverseHorizontal: row.reverseHorizontal),
+        failed: {},
+        expired: {})
+    let returned = try #require(session.handle(.scrollWheel, event))
+    #expect(returned.takeUnretainedValue() === event)
 
-    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-    InputInterceptHub.reverseDiscreteScroll(event, horizontal: true)
-    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
-    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == -fixedYBefore)
-    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -pointYBefore)
+    let signY: Int64 = row.expectNegateY ? -1 : 1
+    let signX: Int64 = row.expectNegateX ? -1 : 1
+    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == deltaY * signY)
+    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == fixedY * signY)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == pointY * signY)
+    #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == deltaX * signX)
+    #expect(event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2) == fixedX * signX)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == pointX * signX)
+}
+
+@Test func TH04KeyboardExpiry() throws {
+    let clock = OSAllocatedUnfairLock(initialState: TimeInterval(19))
+    let expiredCount = OSAllocatedUnfairLock(initialState: 0)
+    let session = InputInterceptHub.Session(
+        options: .init(keyboardUntil: 20),
+        failed: {},
+        expired: { expiredCount.withLock { $0 += 1 } },
+        uptime: { clock.withLock { $0 } })
+
+    let keyDown = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+    let keyUp = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false))
+    let flags = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true))
+    flags.type = .flagsChanged
+
+    #expect(session.handle(.keyDown, keyDown) == nil)
+    #expect(session.handle(.keyUp, keyUp) == nil)
+    #expect(session.handle(.flagsChanged, flags) == nil)
+    #expect(expiredCount.withLock { $0 } == 0)
+
+    clock.withLock { $0 = 20 }
+    let firstPass = try #require(session.handle(.keyDown, keyDown))
+    #expect(firstPass.takeUnretainedValue() === keyDown)
+    #expect(expiredCount.withLock { $0 } == 1)
+
+    let secondPass = try #require(session.handle(.keyDown, keyDown))
+    #expect(secondPass.takeUnretainedValue() === keyDown)
+    #expect(expiredCount.withLock { $0 } == 1)
+}
+
+@Test func TH04TapDisabled() throws {
+    for disabledType in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+        let failedCount = OSAllocatedUnfairLock(initialState: 0)
+        let session = InputInterceptHub.Session(
+            options: .init(keyboardUntil: 20, reverseVertical: true, reverseHorizontal: true),
+            failed: { failedCount.withLock { $0 += 1 } },
+            expired: {},
+            uptime: { 19 })
+
+        let keyDown = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        let disabledResult = try #require(session.handle(disabledType, keyDown))
+        #expect(disabledResult.takeUnretainedValue() === keyDown)
+        #expect(failedCount.withLock { $0 } == 1)
+
+        let afterKey = try #require(session.handle(.keyDown, keyDown))
+        #expect(afterKey.takeUnretainedValue() === keyDown)
+
+        let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: -2, wheel3: 0))
+        scroll.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+        let deltaY = scroll.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+        let fixedY = scroll.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1)
+        let pointY = scroll.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        let deltaX = scroll.getIntegerValueField(.scrollWheelEventDeltaAxis2)
+        let fixedX = scroll.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2)
+        let pointX = scroll.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+
+        let afterScroll = try #require(session.handle(.scrollWheel, scroll))
+        #expect(afterScroll.takeUnretainedValue() === scroll)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventDeltaAxis1) == deltaY)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) == fixedY)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == pointY)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventDeltaAxis2) == deltaX)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2) == fixedX)
+        #expect(scroll.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == pointX)
+    }
 }
 
 @Test func oneShotCollectsBothStreamsAndPreservesArgv() async throws {
@@ -219,18 +305,70 @@ private func isPTYTestExecutable(_ url: URL) -> Bool {
     #expect(stopped.state == .stopped)
 }
 
-@Test func autoRestartStopsAfterThreeCrashes() async throws {
+@Test func TH22CrashBudget() async throws {
     let directory = tempDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let engine = ManagedProcessEngine(runtimeDirectory: directory, ptyHelper: nil)
+    let recordedDelays = OSAllocatedUnfairLock(initialState: [TimeInterval]())
+    let (changes, changeContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let engine = ManagedProcessEngine(
+        runtimeDirectory: directory,
+        ptyHelper: nil,
+        onChange: { changeContinuation.yield(()) },
+        restartDelay: { delay in
+            recordedDelays.withLock { $0.append(delay) }
+            return 0
+        }
+    )
     let marker = directory.appendingPathComponent("attempts")
     var tool = CLIToolManifest(id: "autocrash", title: "Crash", executable: "/bin/sh")
     tool.lifecycle = .service
     tool.restartPolicy = .onFailure
     engine.start(tool, arguments: ["-c", "echo attempt >> \"$1\"; exit 5", "test", marker.path], path: "/usr/bin:/bin")
-    let result = try await waitFor(engine, id: tool.id) { $0.state == .crashed }
+
+    let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    timer.schedule(deadline: .now() + .seconds(5))
+    timer.setEventHandler { changeContinuation.finish() }
+    timer.resume()
+    defer { timer.cancel() }
+
+    var crashedSnapshot: ToolProcessSnapshot?
+    if let current = engine.snapshots(logFor: tool.id)[tool.id], current.state == .crashed {
+        crashedSnapshot = current
+    } else {
+        for await _ in changes {
+            if let current = engine.snapshots(logFor: tool.id)[tool.id], current.state == .crashed {
+                crashedSnapshot = current
+                break
+            }
+        }
+    }
+    changeContinuation.finish()
+    let (shutdownEvents, shutdownContinuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let shutdownTimer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    shutdownTimer.schedule(deadline: .now() + .seconds(5))
+    shutdownTimer.setEventHandler {
+        shutdownContinuation.yield(false)
+        shutdownContinuation.finish()
+    }
+    shutdownTimer.resume()
+    defer { shutdownTimer.cancel() }
+
+    engine.shutdown {
+        shutdownContinuation.yield(true)
+        shutdownContinuation.finish()
+    }
+    var shutdownCompleted = false
+    for await completed in shutdownEvents {
+        shutdownCompleted = completed
+        break
+    }
+    try #require(shutdownCompleted, "Timed out waiting for engine.shutdown to complete")
+
+    let result = try #require(crashedSnapshot, "Timed out waiting for crashed state")
     #expect(result.state == .crashed)
     #expect(result.exitCode == 5)
+    #expect(result.pid == nil)
+    #expect(recordedDelays.withLock { $0 } == [2, 4])
     let attempts = try String(contentsOf: marker, encoding: .utf8)
     #expect(attempts.split(separator: "\n").count == 3)
 }

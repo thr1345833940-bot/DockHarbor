@@ -145,3 +145,85 @@ private func windowTask(_ pid: pid_t, _ ordinal: Int, display: CGDirectDisplayID
     _ = table.update(pid: 10, candidates: [], equal: ==)
     if let id = first.first?.id { #expect(table.record(pid: 10, id: id) == nil) }
 }
+
+@Test func TH10ExternalToggle() {
+    let element = AXUIElementCreateApplication(42)
+    func makeWindow(
+        minimized: Bool = false,
+        fullScreen: Bool = false,
+        offSpace: Bool = false,
+        menuProxy: Bool = false
+    ) -> AppWindow {
+        AppWindow(
+            element: element,
+            title: "Doc",
+            subrole: kAXStandardWindowSubrole as String,
+            isMinimized: minimized,
+            isFullScreen: fullScreen,
+            isMenuProxy: menuProxy,
+            isOffSpace: offSpace)
+    }
+
+    func run(
+        frontmostPID: pid_t?,
+        window: AppWindow,
+        focusMatches: Bool = true,
+        minimizeResult: Bool = true,
+        raiseResult: Bool = true
+    ) -> (result: Bool, log: [String]) {
+        var log: [String] = []
+        let result = WindowService.toggleExternal(
+            targetPID: 42,
+            frontmostPID: frontmostPID,
+            window: window,
+            matchesFocus: { log.append("focus"); return focusMatches },
+            minimize: { log.append("minimize"); return minimizeResult },
+            raise: { log.append("raise"); return raiseResult })
+        return (result, log)
+    }
+
+    // Background / nil frontmost -> skip focus, raise only.
+    for pid in [nil, pid_t(41)] as [pid_t?] {
+        let ok = run(frontmostPID: pid, window: makeWindow())
+        #expect(ok.result == true, "frontmost=\(String(describing: pid))")
+        #expect(ok.log == ["raise"], "frontmost=\(String(describing: pid))")
+
+        let fail = run(frontmostPID: pid, window: makeWindow(), raiseResult: false)
+        #expect(fail.result == false, "frontmost=\(String(describing: pid))")
+        #expect(fail.log == ["raise"], "frontmost=\(String(describing: pid))")
+    }
+
+    // Frontmost + normal window -> query focus first.
+    let focusedMin = run(frontmostPID: 42, window: makeWindow(), focusMatches: true, minimizeResult: true)
+    #expect(focusedMin.result == true)
+    #expect(focusedMin.log == ["focus", "minimize"])
+
+    let focusedMinFail = run(frontmostPID: 42, window: makeWindow(), focusMatches: true, minimizeResult: false)
+    #expect(focusedMinFail.result == false)
+    #expect(focusedMinFail.log == ["focus", "minimize"])
+
+    let unfocusedRaise = run(frontmostPID: 42, window: makeWindow(), focusMatches: false, raiseResult: true)
+    #expect(unfocusedRaise.result == true)
+    #expect(unfocusedRaise.log == ["focus", "raise"])
+
+    let unfocusedRaiseFail = run(frontmostPID: 42, window: makeWindow(), focusMatches: false, raiseResult: false)
+    #expect(unfocusedRaiseFail.result == false)
+    #expect(unfocusedRaiseFail.log == ["focus", "raise"])
+
+    // Each non-minimizable flag skips focus and only raises.
+    let flaggedCases: [(String, AppWindow)] = [
+        ("minimized", makeWindow(minimized: true)),
+        ("fullScreen", makeWindow(fullScreen: true)),
+        ("offSpace", makeWindow(offSpace: true)),
+        ("menuProxy", makeWindow(menuProxy: true)),
+    ]
+    for (label, window) in flaggedCases {
+        let ok = run(frontmostPID: 42, window: window, focusMatches: true, raiseResult: true)
+        #expect(ok.result == true, "flag=\(label)")
+        #expect(ok.log == ["raise"], "flag=\(label)")
+
+        let fail = run(frontmostPID: 42, window: window, focusMatches: true, raiseResult: false)
+        #expect(fail.result == false, "flag=\(label)")
+        #expect(fail.log == ["raise"], "flag=\(label)")
+    }
+}

@@ -13,11 +13,11 @@ final class RecentAppsService {
     private nonisolated(unsafe) var observer: NSObjectProtocol?
     private let ownBundleID = Bundle.main.bundleIdentifier
 
-    init(persistence: Persistence, limit: Int = 20) {
+    init(persistence: Persistence, limit: Int = 20, seedIDs: [String]? = nil) {
         self.persistence = persistence
         self.limit = limit
         bundleIDs = persistence.loadRecents()
-        seedFromRunningApps()
+        seedFromRunningApps(seedIDs)
 
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -35,8 +35,8 @@ final class RecentAppsService {
 
     /// Without this the menu is empty until the user has switched apps a few times, which reads as
     /// broken rather than new.
-    private func seedFromRunningApps() {
-        let running = NSWorkspace.shared.runningApplications
+    private func seedFromRunningApps(_ seedIDs: [String]?) {
+        let running = seedIDs ?? NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular }
             .compactMap(\.bundleIdentifier)
         for id in running where !bundleIDs.contains(id) {

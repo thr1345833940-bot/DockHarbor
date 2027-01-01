@@ -283,16 +283,32 @@ private let quiet: Set<KeyCombination> = []
 /// The one failure `RegisterEventHotKey` was measured to report: this process holding the same
 /// combination twice. It has to reach the role that lost, not just the log.
 @MainActor
-@Test func aCombinationRegisteredTwiceIsReportedForTheSecondRole() {
+@Test func TH23aCombinationRegisteredTwiceIsReportedForTheSecondRole() throws {
     let hotKey = GlobalHotKey()
+    var held: [KeyCombination: EventHotKeyRef] = [:]
+    var released: [EventHotKeyRef] = []
+    hotKey.acquireOverride = { id, combination in
+        if held[combination] != nil { return (OSStatus(eventHotKeyExistsErr), nil) }
+        guard let token = EventHotKeyRef(bitPattern: 0x1000 + Int(id)) else { return (OSStatus(paramErr), nil) }
+        held[combination] = token
+        return (noErr, token)
+    }
+    hotKey.releaseRef = { ref in
+        released.append(ref)
+        if let match = held.first(where: { $0.value == ref })?.key { held.removeValue(forKey: match) }
+    }
     defer { hotKey.unregisterAll() }
     let unusual = key(kVK_F19, [.control, .option, .shift, .command])
     hotKey.setReveal(unusual) {}
+    let revealToken = try #require(held[unusual])
     hotKey.setAppsMenu(unusual) {}
     #expect(hotKey.unavailable == [.appsMenu])
 
     hotKey.setAppsMenu(nil) {}
     #expect(hotKey.unavailable.isEmpty)
+
+    hotKey.unregisterAll()
+    #expect(released == [revealToken])
 }
 
 // MARK: - Moving focus to the bar
@@ -348,11 +364,30 @@ private let quiet: Set<KeyCombination> = []
 }
 
 @MainActor
-@Test func aFailedFocusRegistrationIsReportedAsFocus() {
+@Test func TH23aFailedFocusRegistrationIsReportedAsFocus() throws {
     let hotKey = GlobalHotKey()
+    var held: [KeyCombination: EventHotKeyRef] = [:]
+    var released: [EventHotKeyRef] = []
+    hotKey.acquireOverride = { id, combination in
+        if held[combination] != nil { return (OSStatus(eventHotKeyExistsErr), nil) }
+        guard let token = EventHotKeyRef(bitPattern: 0x1000 + Int(id)) else { return (OSStatus(paramErr), nil) }
+        held[combination] = token
+        return (noErr, token)
+    }
+    hotKey.releaseRef = { ref in
+        released.append(ref)
+        if let match = held.first(where: { $0.value == ref })?.key { held.removeValue(forKey: match) }
+    }
     defer { hotKey.unregisterAll() }
     let unusual = key(kVK_F19, [.control, .option, .shift, .command])
     hotKey.setReveal(unusual) {}
+    let revealToken = try #require(held[unusual])
     hotKey.setFocus(unusual) {}
     #expect(hotKey.unavailable == [.focus])
+
+    hotKey.setFocus(nil) {}
+    #expect(hotKey.unavailable.isEmpty)
+
+    hotKey.unregisterAll()
+    #expect(released == [revealToken])
 }

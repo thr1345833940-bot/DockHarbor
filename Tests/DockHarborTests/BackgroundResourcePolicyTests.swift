@@ -202,3 +202,219 @@ private final class RefreshClock {
     #expect(!badges.isPolling)
     #expect(!progress.isPolling)
 }
+
+@MainActor
+@Test func TH05PartialScanHistory() async throws {
+    let windows = WindowService()
+    let service = WindowInfoService(windows: windows, startImmediately: false)
+    defer {
+        service.onChange = nil
+        service.stopObserving()
+    }
+
+    let pidA: pid_t = 2001
+    let pidB: pid_t = 2002
+    let pidC: pid_t = 2003
+    let log = LockedScanLog()
+    let clock = RefreshClock()
+    service.refreshScheduler = clock.schedule
+    var frontmost: pid_t = pidB
+
+    service.isTrustedOverride = { true }
+    service.trackedAppOverride = { pid in ("App-\(pid)", true) }
+    service.frontmostPIDOverride = { frontmost }
+    service.processScannerOverride = { pid, includeFocus in
+        log.record(pid: pid, includeFocus: includeFocus)
+        let title = pid == pidA ? "Marker-A" : (includeFocus ? "Focused-\(pid)" : "Bg-\(pid)")
+        let ref = DockHarbor.WindowRef(
+            pid: pid, title: title, isMinimized: false, isFocused: includeFocus, stableID: 1)
+        return ProcessWindowScan(
+            refs: [ref], hasDialog: false, fullScreenDisplays: [],
+            timedOut: false, elapsed: 0.001, observedElements: UncheckedAXElements(elements: []))
+    }
+
+    var frames: [[pid_t: (title: String, focused: Bool)]] = []
+    var finished = false
+    var continuation: CheckedContinuation<Void, Error>?
+    let timeoutWork = DispatchWorkItem {
+        MainActor.assumeIsolated {
+            guard !finished else { return }
+            finished = true
+            continuation?.resume(throwing: CancellationError())
+            continuation = nil
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeoutWork)
+    defer { timeoutWork.cancel() }
+
+    service.onChange = {
+        let frame = Dictionary(uniqueKeysWithValues: [pidA, pidB, pidC].compactMap { pid -> (pid_t, (title: String, focused: Bool))? in
+            guard let first = service.windows(for: pid).first else { return nil }
+            return (pid, (first.title, first.isFocused))
+        })
+        frames.append(frame)
+        if frame[pidC]?.focused == true && frame[pidB]?.focused == false, !finished {
+            finished = true
+            timeoutWork.cancel()
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    service.handleApplicationActivation(activatedPID: pidB)
+    service.refresh(pids: [pidA, pidB])
+    frontmost = pidC
+    service.handleApplicationActivation(activatedPID: pidC)
+    clock.advance(to: 0.1)
+
+    if !finished {
+        try await withCheckedThrowingContinuation { cont in
+            if finished {
+                cont.resume()
+            } else {
+                continuation = cont
+            }
+        }
+    }
+
+    let firstWithA = try #require(frames.first { $0[pidA]?.title == "Marker-A" })
+    #expect(firstWithA[pidB]?.focused != true)
+    #expect(frames.allSatisfy { $0[pidB]?.focused != true && $0[pidB]?.title != "Focused-\(pidB)" })
+    let last = try #require(frames.last)
+    #expect(last[pidA]?.title == "Marker-A")
+    #expect(last[pidA]?.focused == false)
+    #expect(last[pidB]?.focused == false)
+    #expect(last[pidC]?.focused == true)
+    #expect(log.snapshot().filter { $0.pid == pidA }.count == 1)
+    #expect(clock.pendingCount == 0)
+}
+
+@MainActor
+@Test func TH06FullScanHistory() async throws {
+    let service = WindowInfoService(windows: WindowService(), startImmediately: false)
+    defer {
+        service.onChange = nil
+        service.stopObserving()
+    }
+
+    let pidA: pid_t = 2001
+    let pidB: pid_t = 2002
+    let pidC: pid_t = 2003
+    let clock = RefreshClock()
+    service.refreshScheduler = clock.schedule
+    var frontmost: pid_t = pidB
+
+    final class PhaseBox: @unchecked Sendable {
+        private let lock = NSLock()
+        var seeded = false
+        func markSeeded() { lock.lock(); seeded = true; lock.unlock() }
+        func isSeeded() -> Bool { lock.lock(); defer { lock.unlock() }; return seeded }
+    }
+    let phase = PhaseBox()
+
+    service.isTrustedOverride = { true }
+    service.trackedAppOverride = { pid in ("App-\(pid)", true) }
+    service.frontmostPIDOverride = { frontmost }
+    service.processScannerOverride = { pid, includeFocus in
+        let title: String
+        if !phase.isSeeded() {
+            title = "cached-B"
+        } else if pid == pidA {
+            title = "marker"
+        } else if pid == pidB {
+            title = includeFocus ? "obsolete" : "fresh-B"
+        } else {
+            title = "focused-C"
+        }
+        let ref = DockHarbor.WindowRef(
+            pid: pid, title: title, isMinimized: false, isFocused: includeFocus, stableID: 1)
+        return ProcessWindowScan(
+            refs: [ref], hasDialog: false, fullScreenDisplays: [],
+            timedOut: false, elapsed: 0.001, observedElements: UncheckedAXElements(elements: []))
+    }
+
+    // Seed lastActivePID = pidB and cache cached-B via a partial refresh.
+    var seedDone = false
+    var seedCont: CheckedContinuation<Void, Error>?
+    let seedTimeout = DispatchWorkItem {
+        MainActor.assumeIsolated {
+            guard !seedDone else { return }
+            seedDone = true
+            seedCont?.resume(throwing: CancellationError())
+            seedCont = nil
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: seedTimeout)
+    defer { seedTimeout.cancel() }
+
+    service.onChange = {
+        if service.windows(for: pidB).first?.title == "cached-B", !seedDone {
+            seedDone = true
+            seedTimeout.cancel()
+            seedCont?.resume()
+            seedCont = nil
+        }
+    }
+    service.handleApplicationActivation(activatedPID: pidB)
+    clock.advance(to: 0.1)
+    if !seedDone {
+        try await withCheckedThrowingContinuation { cont in
+            if seedDone { cont.resume() } else { seedCont = cont }
+        }
+    }
+    #expect(service.windows(for: pidB).first?.title == "cached-B")
+
+    // Now run full sweep [A, B] and interleave activation of C in the same MainActor turn.
+    phase.markSeeded()
+    service.fullSweepPIDsOverride = { [pidA, pidB] }
+
+    var frames: [[pid_t: (title: String, focused: Bool)]] = []
+    var done = false
+    var doneCont: CheckedContinuation<Void, Error>?
+    let timeout = DispatchWorkItem {
+        MainActor.assumeIsolated {
+            guard !done else { return }
+            done = true
+            doneCont?.resume(throwing: CancellationError())
+            doneCont = nil
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
+    defer { timeout.cancel() }
+
+    service.onChange = {
+        let frame = Dictionary(uniqueKeysWithValues: [pidA, pidB, pidC].compactMap { pid -> (pid_t, (title: String, focused: Bool))? in
+            guard let first = service.windows(for: pid).first else { return nil }
+            return (pid, (first.title, first.isFocused))
+        })
+        frames.append(frame)
+        if frame[pidB]?.title == "fresh-B" && frame[pidC]?.title == "focused-C" && frame[pidC]?.focused == true, !done {
+            done = true
+            timeout.cancel()
+            doneCont?.resume()
+            doneCont = nil
+        }
+    }
+
+    service.refresh()
+    frontmost = pidC
+    service.handleApplicationActivation(activatedPID: pidC)
+    clock.advance(to: 0.3)
+
+    if !done {
+        try await withCheckedThrowingContinuation { cont in
+            if done { cont.resume() } else { doneCont = cont }
+        }
+    }
+
+    #expect(frames.count >= 2)
+    let firstWithA = try #require(frames.first { $0[pidA]?.title == "marker" })
+    #expect(firstWithA[pidB]?.title == "cached-B")
+    #expect(frames.allSatisfy { $0[pidB]?.title != "obsolete" })
+    let last = try #require(frames.last)
+    #expect(last[pidA]?.title == "marker")
+    #expect(last[pidB]?.title == "fresh-B")
+    #expect(last[pidB]?.focused == false)
+    #expect(last[pidC]?.title == "focused-C")
+    #expect(last[pidC]?.focused == true)
+}

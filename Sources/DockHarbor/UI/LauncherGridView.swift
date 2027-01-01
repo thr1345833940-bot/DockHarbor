@@ -120,6 +120,10 @@ final class LauncherGridView: NSView {
     var lastLandingUsedReflowAnimation = false
     var isMergeArmedForTesting: Bool { mergeArmed }
     var isOutsideArmedForTesting: Bool { outsideArmed }
+    var scheduleDragWork: (TimeInterval, DispatchWorkItem) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+    }
+    var dragNow: () -> Date = { Date() }
 
     /// Animates frame transitions for reused tiles on the next layout pass (e.g. folder resize),
     /// leaving live window resizes and filter switches instantaneous.

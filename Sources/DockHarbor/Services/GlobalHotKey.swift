@@ -35,6 +35,8 @@ final class GlobalHotKey {
     private var handlerRef: EventHandlerRef?
     private var toolboxIDs: [String: UInt32] = [:]
     private var nextToolboxID: UInt32 = 1000
+    var acquireOverride: ((UInt32, KeyCombination) -> (OSStatus, EventHotKeyRef?))?
+    var releaseRef: (EventHotKeyRef) -> Void = { _ = UnregisterEventHotKey($0) }
 
     /// The roles whose registration failed, for the preferences to report.
     ///
@@ -124,12 +126,7 @@ final class GlobalHotKey {
         register(id: id, combination, action: action)
     }
 
-    private func register(id: UInt32, _ combination: KeyCombination, action: @escaping () -> Void) {
-        // Already held: keep the registration and just refresh what it does, so re-applying the
-        // settings does not churn a key the window server has accepted.
-        hotKeyActions[id] = action
-        guard refs[id] == nil else { return }
-
+    private func acquireCarbon(id: UInt32, combination: KeyCombination) -> (OSStatus, EventHotKeyRef?) {
         if handlerRef == nil {
             var spec = EventTypeSpec(
                 eventClass: OSType(kEventClassKeyboard),
@@ -143,6 +140,16 @@ final class GlobalHotKey {
         let status = RegisterEventHotKey(
             combination.keyCode, combination.modifiers.rawValue, hotKeyID,
             GetApplicationEventTarget(), 0, &ref)
+        return (status, ref)
+    }
+
+    private func register(id: UInt32, _ combination: KeyCombination, action: @escaping () -> Void) {
+        // Already held: keep the registration and just refresh what it does, so re-applying the
+        // settings does not churn a key the window server has accepted.
+        hotKeyActions[id] = action
+        guard refs[id] == nil else { return }
+
+        let (status, ref) = acquireOverride?(id, combination) ?? acquireCarbon(id: id, combination: combination)
         // The action must not be left behind claiming a key that will never fire, and the failure
         // is kept so the preferences can say so beside the key rather than only in the log.
         guard status == noErr, let ref else {
@@ -157,7 +164,7 @@ final class GlobalHotKey {
     }
 
     private func unregister(id: UInt32) {
-        if let ref = refs[id] { UnregisterEventHotKey(ref) }
+        if let ref = refs[id] { releaseRef(ref) }
         refs[id] = nil
         registered[id] = nil
         failed.remove(id)

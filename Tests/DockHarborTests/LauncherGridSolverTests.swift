@@ -265,4 +265,66 @@ private func assertNoOverlaps(_ placements: [LauncherGridPlacement], columns: In
         #expect(layout.positions[apps[0].id] == nil)
         #expect(layout.positions[apps[1].id] == nil)
     }
+
+    @Test(arguments: 1...8)
+    func TH08GridSequence(columns: Int) throws {
+        let id0 = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let id1 = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        let id2 = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000003"))
+        let id3 = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000004"))
+        let unknownID = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000099"))
+        let expectedIDs: Set<UUID> = [id0, id1, id2, id3]
+
+        func verify(_ placements: [LauncherGridPlacement], step: String) {
+            #expect(placements.count == 4, "columns=\(columns) step=\(step)")
+            #expect(Set(placements.map(\.id)) == expectedIDs, "columns=\(columns) step=\(step)")
+            var occupied: Set<LauncherGridPoint> = []
+            for p in placements {
+                #expect(p.column >= 0 && p.row >= 0, "columns=\(columns) step=\(step)")
+                #expect(p.width >= 1 && p.height >= 1, "columns=\(columns) step=\(step)")
+                for y in p.row..<(p.row + p.height) {
+                    for x in p.column..<(p.column + p.width) {
+                        #expect(x >= 0 && x < columns, "columns=\(columns) step=\(step) cell=(\(x),\(y))")
+                        #expect(occupied.insert(LauncherGridPoint(column: x, row: y)).inserted,
+                                "columns=\(columns) step=\(step) overlap=(\(x),\(y))")
+                    }
+                }
+            }
+        }
+
+        let base = [
+            LauncherGridPlacement(id: id0, column: 0, row: 0, width: 1, height: 1),
+            LauncherGridPlacement(id: id1, column: 0, row: 1, width: 1, height: 1),
+            LauncherGridPlacement(id: id2, column: 0, row: 2, width: 1, height: 1),
+            LauncherGridPlacement(id: id3, column: 0, row: 3, width: 1, height: 1),
+        ]
+
+        let step1 = LauncherGridSolver.solveMove(
+            draggedID: id0, to: LauncherGridPoint(column: columns - 1, row: 1), in: base, columns: columns)
+        verify(step1, step: "moveToLastColRow1")
+
+        let step2 = LauncherGridSolver.solveResize(
+            folderID: id0, newSpan: (2, 2), in: step1, columns: columns)
+        verify(step2, step: "expand2x2")
+        let expanded = try #require(step2.first(where: { $0.id == id0 }))
+        #expect(expanded.width == min(2, columns), "columns=\(columns)")
+        #expect(expanded.height == 2, "columns=\(columns)")
+
+        let step3 = LauncherGridSolver.solveResize(
+            folderID: id0, newSpan: (1, 1), in: step2, columns: columns)
+        verify(step3, step: "shrink1x1")
+        let shrunk = try #require(step3.first(where: { $0.id == id0 }))
+        #expect(shrunk.width == 1 && shrunk.height == 1, "columns=\(columns)")
+
+        let step4 = LauncherGridSolver.solveMove(
+            draggedID: id0, to: LauncherGridPoint(column: 0, row: 0), in: step3, columns: columns)
+        verify(step4, step: "returnOrigin")
+        let returned = try #require(step4.first(where: { $0.id == id0 }))
+        #expect(returned.column == 0 && returned.row == 0, "columns=\(columns)")
+
+        #expect(LauncherGridSolver.solveMove(
+            draggedID: unknownID, to: LauncherGridPoint(column: 0, row: 0), in: step4, columns: columns) == step4)
+        #expect(LauncherGridSolver.solveResize(
+            folderID: unknownID, newSpan: (2, 2), in: step4, columns: columns) == step4)
+    }
 }

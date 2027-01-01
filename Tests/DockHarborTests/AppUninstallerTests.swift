@@ -182,4 +182,82 @@ import Testing
         #expect(cancelResult.removedURLs.isEmpty)
         #expect(cancelResult.failures.isEmpty)
     }
+
+    private actor BatchRecorder {
+        var batches: [[URL]] = []
+        func record(_ urls: [URL]) { batches.append(urls) }
+    }
+
+    @Test func TH01RemovalBatches() async {
+        let app = URL(fileURLWithPath: "/Applications/Sample.app")
+        let cacheX = URL(fileURLWithPath: "/Users/test/Library/Caches/com.example.sample.x")
+        let cacheY = URL(fileURLWithPath: "/Users/test/Library/Caches/com.example.sample.y")
+        let unselectedZ = URL(fileURLWithPath: "/Users/test/Library/Group Containers/com.example.sample.z")
+        let items = [
+            UninstallItem(url: app, kind: .application, sizeBytes: 100, isSelected: true),
+            UninstallItem(url: cacheX, kind: .caches, sizeBytes: 20, isSelected: true),
+            UninstallItem(url: cacheY, kind: .caches, sizeBytes: 30, isSelected: true),
+            UninstallItem(url: unselectedZ, kind: .groupContainers, sizeBytes: 40, isSelected: false),
+        ]
+        let recorder = BatchRecorder()
+        let result = await AppUninstallerService.moveSelectedToTrash(items: items, appURL: app) { urls in
+            await recorder.record(urls)
+            return (urls, [], false)
+        }
+        let batches = await recorder.batches
+        #expect(batches == [[app], [cacheX, cacheY]])
+        #expect(result.removedURLs == [app, cacheX, cacheY])
+        #expect(result.removedApplication)
+        #expect(!result.wasCancelled)
+        #expect(result.failures.isEmpty)
+    }
+
+    @Test func TH01PartialRemoval() async throws {
+        let app = URL(fileURLWithPath: "/Applications/Sample.app")
+        let cacheX = URL(fileURLWithPath: "/Users/test/Library/Caches/com.example.sample.x")
+        let cacheY = URL(fileURLWithPath: "/Users/test/Library/Caches/com.example.sample.y")
+        let unselectedZ = URL(fileURLWithPath: "/Users/test/Library/Group Containers/com.example.sample.z")
+        let items = [
+            UninstallItem(url: app, kind: .application, sizeBytes: 100, isSelected: true),
+            UninstallItem(url: cacheX, kind: .caches, sizeBytes: 20, isSelected: true),
+            UninstallItem(url: cacheY, kind: .caches, sizeBytes: 30, isSelected: true),
+            UninstallItem(url: unselectedZ, kind: .groupContainers, sizeBytes: 40, isSelected: false),
+        ]
+
+        let partial = await AppUninstallerService.moveSelectedToTrash(items: items, appURL: app) { urls in
+            if urls == [app] { return ([app], [], false) }
+            return ([cacheX], [(cacheY, "denied")], false)
+        }
+        #expect(partial.removedApplication)
+        #expect(!partial.wasCancelled)
+        #expect(partial.removedURLs == [app, cacheX])
+        try #require(partial.failures.count == 1)
+        #expect(partial.failures[0].url == cacheY)
+        #expect(partial.failures[0].reason == "denied")
+
+        let cancelledSecond = await AppUninstallerService.moveSelectedToTrash(items: items, appURL: app) { urls in
+            if urls == [app] { return ([app], [], false) }
+            return ([cacheX], [], true)
+        }
+        #expect(cancelledSecond.wasCancelled)
+        #expect(cancelledSecond.removedApplication)
+        #expect(cancelledSecond.removedURLs == [app, cacheX])
+        #expect(cancelledSecond.failures.isEmpty)
+
+        let noneSelected = items.map { item in
+            var copy = item
+            copy.isSelected = false
+            return copy
+        }
+        let recorder = BatchRecorder()
+        let empty = await AppUninstallerService.moveSelectedToTrash(items: noneSelected, appURL: app) { urls in
+            await recorder.record(urls)
+            return (urls, [], false)
+        }
+        #expect(await recorder.batches.isEmpty)
+        #expect(!empty.removedApplication)
+        #expect(!empty.wasCancelled)
+        #expect(empty.removedURLs.isEmpty)
+        #expect(empty.failures.isEmpty)
+    }
 }

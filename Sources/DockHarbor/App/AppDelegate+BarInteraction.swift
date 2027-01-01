@@ -83,12 +83,16 @@ extension AppDelegate: BarContentViewDelegate {
         // Arranging something by hand is a statement that you want it arranged by hand. Without
         // this the drop would be saved to disk and then immediately sorted away, which looks like
         // the bar refusing to move.
-        if settings.sortOrder != .manual {
-            var updated = settings
-            updated.sortOrder = .manual
-            apply(updated)
-        }
-        model.move(item, toVisualIndex: modelIndex(of: index, on: view))
+        BarReorder.moveOrdinary(
+            sortOrder: settings.sortOrder,
+            applyManual: {
+                var updated = settings
+                updated.sortOrder = .manual
+                apply(updated)
+            },
+            move: {
+                model.move(item, toVisualIndex: modelIndex(of: index, on: view))
+            })
     }
 
     func barContent(_ view: BarContentView, didDropFiles urls: [URL], on item: DockItem) {
@@ -146,10 +150,7 @@ extension AppDelegate: BarContentViewDelegate {
     /// Dropping before a cell means dropping before that same cell in the strip; past the last one
     /// means the end, which is where the unfiltered trailing group already is.
     func modelIndex(of index: Int, on view: BarContentView) -> Int {
-        guard index < view.items.count else { return model.items.count }
-        let item = view.items[index]
-        let id = item.groupedWindows.first?.id ?? item.id
-        return model.items.firstIndex { $0.id == id } ?? model.items.count
+        BarReorder.index(index, visible: view.items, all: model.items)
     }
 
     /// The window a cell stands for: the one it *is* for a window button, or the app's focused
@@ -177,4 +178,22 @@ extension AppDelegate: BarContentViewDelegate {
         model.unpin(item)
     }
 
+}
+
+enum BarReorder {
+    static func index(_ index: Int, visible: [DockItem], all: [DockItem]) -> Int {
+        guard index < visible.count else { return all.count }
+        let item = visible[index]
+        let id = item.groupedWindows.first?.id ?? item.id
+        return all.firstIndex { $0.id == id } ?? all.count
+    }
+
+    static func moveOrdinary(
+        sortOrder: SortOrder, applyManual: () -> Void, move: () -> Void
+    ) {
+        if sortOrder != .manual {
+            applyManual()
+        }
+        move()
+    }
 }

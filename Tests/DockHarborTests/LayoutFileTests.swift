@@ -133,9 +133,10 @@ private func resolve(_ items: [PersistedItem], on home: URL, present: Set<String
 
 // MARK: - On the real disk
 
-/// The stand-ins above decide what exists; this lets `resolveURL` and `make` do it. One home is
-/// exported, renamed to another as a second Mac would have it, and imported there.
-@Test func aRealLayoutSurvivesMovingToAnotherHome() throws {
+/// The stand-ins above decide what exists; this exercises real disk movement with a temp app
+/// fixture and injected locate/make hooks. One home is exported, renamed to another as a second Mac
+/// would have it, and imported there.
+@Test func TH18MovingHome() throws {
     let temporary = try #require(realpath(NSTemporaryDirectory(), nil))
     defer { free(temporary) }
     let root = URL(fileURLWithPath: String(cString: temporary))
@@ -143,25 +144,44 @@ private func resolve(_ items: [PersistedItem], on home: URL, present: Set<String
     defer { try? FileManager.default.removeItem(at: root) }
     let before = root.appendingPathComponent("before", isDirectory: true)
     let after = root.appendingPathComponent("after", isDirectory: true)
+    let installedApp = root.appendingPathComponent("installed/Fixture.app", isDirectory: true)
     try FileManager.default.createDirectory(
         at: before.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: installedApp, withIntermediateDirectories: true)
 
     var downloads = try #require(PersistedItem.make(for: before.appendingPathComponent("Downloads")))
     downloads.customName = "Inbox"
-    // Finder at a path no Mac has: only its bundle identifier can find it.
-    var finder = try #require(PersistedItem.make(
-        for: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")))
-    finder.path = "/Nowhere/Finder.app"
-    let data = try LayoutFile.encode([finder, downloads], home: before)
+    let invalidSourcePath = root.appendingPathComponent("Nowhere/Fixture.app").path
+    #expect(!FileManager.default.fileExists(atPath: invalidSourcePath))
+    let fixtureApp = PersistedItem(
+        kind: .app, bundleID: "com.example.fixture", bookmark: nil,
+        path: invalidSourcePath, name: "Fixture")
+    let data = try LayoutFile.encode([fixtureApp, downloads], home: before)
 
     try FileManager.default.moveItem(at: before, to: after)
-    let resolution = LayoutFile.resolve(try LayoutFile.read(data), home: after)
+    let resolution = LayoutFile.resolve(
+        try LayoutFile.read(data),
+        home: after,
+        locate: { entry in
+            if entry.bundleID == "com.example.fixture" { return installedApp }
+            return entry.resolveURL()
+        },
+        make: { url in
+            if url == installedApp {
+                return PersistedItem(
+                    kind: .app, bundleID: "com.example.fixture",
+                    bookmark: Data([7, 8, 9]), path: url.path, name: "Fixture")
+            }
+            return PersistedItem.make(for: url)
+        })
 
     #expect(resolution.missing.isEmpty)
+    try #require(resolution.items.count == 2)
     #expect(resolution.items.map(\.kind) == [.app, .folder])
-    #expect(resolution.items.first?.bundleID == "com.apple.finder")
-    #expect(resolution.items.last?.path == after.appendingPathComponent("Downloads").path)
-    #expect(resolution.items.last?.customName == "Inbox")
-    // Made afresh here, so it has a bookmark of this Mac's own.
-    #expect(resolution.items.last?.bookmark != nil)
+    #expect(resolution.items[0].bundleID == "com.example.fixture")
+    #expect(resolution.items[0].path == installedApp.path)
+    #expect(resolution.items[1].path == after.appendingPathComponent("Downloads").path)
+    #expect(resolution.items[1].customName == "Inbox")
+    let bookmark = try #require(resolution.items[1].bookmark)
+    #expect(!bookmark.isEmpty)
 }

@@ -18,7 +18,7 @@ final class InputInterceptHub {
         }
     }
 
-    private final class Session: @unchecked Sendable {
+    final class Session: @unchecked Sendable {
         struct LoopBox: @unchecked Sendable { let loop: CFRunLoop }
         struct State: Sendable {
             var options: Options
@@ -28,11 +28,18 @@ final class InputInterceptHub {
         let state: OSAllocatedUnfairLock<State>
         let failed: @Sendable () -> Void
         let expired: @Sendable () -> Void
+        let uptime: @Sendable () -> TimeInterval
         var port: CFMachPort?
-        init(options: Options, failed: @escaping @Sendable () -> Void, expired: @escaping @Sendable () -> Void) {
+        init(
+            options: Options,
+            failed: @escaping @Sendable () -> Void,
+            expired: @escaping @Sendable () -> Void,
+            uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        ) {
             state = OSAllocatedUnfairLock(initialState: State(options: options))
             self.failed = failed
             self.expired = expired
+            self.uptime = uptime
         }
 
         func start() -> Bool {
@@ -95,7 +102,7 @@ final class InputInterceptHub {
             let options = state.withLock { $0.options }
             if [.keyDown, .keyUp, .flagsChanged].contains(type),
                let deadline = options.keyboardUntil {
-                if ProcessInfo.processInfo.systemUptime < deadline { return nil }
+                if uptime() < deadline { return nil }
                 // Even if the main thread is stalled, the lock expires on the event thread.
                 state.withLock { $0.options.keyboardUntil = nil }
                 expired()
@@ -166,8 +173,4 @@ final class InputInterceptHub {
         session = nil
     }
 
-    static func reverseDiscreteScroll(_ event: CGEvent, horizontal: Bool) {
-        guard event.type == .scrollWheel, event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else { return }
-        Session.reverse(event, horizontal: horizontal)
-    }
 }

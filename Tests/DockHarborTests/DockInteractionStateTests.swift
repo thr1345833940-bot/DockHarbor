@@ -290,3 +290,53 @@ private func makeIsolatedModel(separateWindows: Bool) -> (DockModel, RunningApps
     #expect(activationPIDs == [pid, pid, pid])
     #expect(opens.isEmpty)
 }
+
+@Test func TH07DisplayIndex() {
+    let appA = DockItem(kind: .app(AppRef(bundleID: "test.a", url: URL(fileURLWithPath: "/Applications/A.app"), name: "A")))
+    let appB = DockItem(kind: .app(AppRef(bundleID: "test.b", url: URL(fileURLWithPath: "/Applications/B.app"), name: "B")))
+    let appC = DockItem(kind: .app(AppRef(bundleID: "test.c", url: URL(fileURLWithPath: "/Applications/C.app"), name: "C")))
+    let all = [appA, appB, appC]
+    let visible = [appB, appC]
+
+    #expect(BarReorder.index(0, visible: visible, all: all) == 1)
+    #expect(BarReorder.index(1, visible: visible, all: all) == 2)
+    #expect(BarReorder.index(2, visible: visible, all: all) == 3)
+
+    let ref = AppRef(bundleID: "test.group", url: URL(fileURLWithPath: "/Applications/G.app"), name: "G")
+    let w1 = DockHarbor.WindowRef(pid: 901, title: "First", isMinimized: false, stableID: 11)
+    let w2 = DockHarbor.WindowRef(pid: 901, title: "Second", isMinimized: false, stableID: 12)
+    let winItem1 = DockItem(kind: .window(ref, w1), isRunning: true, pid: 901)
+    let winItem2 = DockItem(kind: .window(ref, w2), isRunning: true, pid: 901)
+    let grouped = DockItem(kind: .app(ref), isRunning: true, pid: 901, groupedWindows: [w1, w2])
+    let groupedAll = [appA, winItem1, winItem2]
+    #expect(BarReorder.index(0, visible: [grouped], all: groupedAll) == 1)
+
+    let missing = DockItem(kind: .app(AppRef(bundleID: "test.missing", url: URL(fileURLWithPath: "/Applications/M.app"), name: "M")))
+    #expect(BarReorder.index(0, visible: [missing], all: all) == 3)
+}
+
+@Test func TH07ManualBeforeMove() {
+    let appA = DockItem(kind: .app(AppRef(bundleID: "test.a", url: URL(fileURLWithPath: "/Applications/A.app"), name: "A")))
+    let appB = DockItem(kind: .app(AppRef(bundleID: "test.b", url: URL(fileURLWithPath: "/Applications/B.app"), name: "B")))
+    let appC = DockItem(kind: .app(AppRef(bundleID: "test.c", url: URL(fileURLWithPath: "/Applications/C.app"), name: "C")))
+    let all = [appA, appB, appC]
+    let visible = [appB, appC]
+
+    for (order, expectedOrder) in [
+        (SortOrder.alphabetical, ["manual", "move"]),
+        (SortOrder.launch, ["manual", "move"]),
+        (SortOrder.manual, ["move"])
+    ] {
+        var events: [String] = []
+        var movedTo: [Int] = []
+        BarReorder.moveOrdinary(
+            sortOrder: order,
+            applyManual: { events.append("manual") },
+            move: {
+                events.append("move")
+                movedTo.append(BarReorder.index(0, visible: visible, all: all))
+            })
+        #expect(events == expectedOrder, "order=\(order)")
+        #expect(movedTo == [1], "order=\(order)")
+    }
+}

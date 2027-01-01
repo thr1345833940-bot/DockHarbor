@@ -137,13 +137,37 @@ private func menuProxy() -> AppWindow {
     #expect(!cached.showsActiveSpaceFullScreen)
 }
 
-/// A menu item is pressed rather than raised, and only the proxy may take that path — pressing a
-/// real window element would do nothing at all.
-@Test func onlyAMenuProxyIsPressed() {
-    #expect(menuProxy().isMenuProxy)
-    let real = AppWindow(
-        element: AXUIElementCreateApplication(0), title: "here",
-        subrole: kAXStandardWindowSubrole as String, isMinimized: false, isFullScreen: true)
-    #expect(!real.isMenuProxy)
-    #expect(!real.isOffSpace)
+/// A menu item is pressed rather than raised, and only a unique matching proxy may take that path.
+@Test func TH15UniqueProxyAction() throws {
+    let original = AXUIElementCreateApplication(4101)
+    let other = AXUIElementCreateApplication(4102)
+    let title = "SteamLibrary.md — filedeck"
+
+    let matchingProxy = AppWindow(
+        element: original, title: title, subrole: kAXStandardWindowSubrole as String,
+        isMinimized: false, isFullScreen: false, isMenuProxy: true, isOffSpace: true)
+    let secondProxy = AppWindow(
+        element: other, title: title, subrole: kAXStandardWindowSubrole as String,
+        isMinimized: false, isFullScreen: false, isMenuProxy: true, isOffSpace: true)
+    let normalWindow = AppWindow(
+        element: original, title: title, subrole: kAXStandardWindowSubrole as String,
+        isMinimized: false, isFullScreen: false, isMenuProxy: false, isOffSpace: false)
+
+    let cases: [(label: String, candidates: [AppWindow], expectedCount: Int)] = [
+        ("empty", [], 0),
+        ("two-same-title", [matchingProxy, secondProxy], 0),
+        ("unique-normal-window", [normalWindow], 0),
+        ("unique-proxy-different-ax", [secondProxy], 0),
+        ("unique-matching-proxy", [matchingProxy], 1),
+    ]
+
+    for item in cases {
+        var pressed: [AXUIElement] = []
+        WindowService.pressUniqueProxy(item.candidates, original: original) { pressed.append($0) }
+        #expect(pressed.count == item.expectedCount, "case: \(item.label)")
+        if item.expectedCount == 1 {
+            try #require(pressed.count == 1)
+            #expect(CFEqual(pressed[0], original), "case: \(item.label)")
+        }
+    }
 }

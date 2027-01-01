@@ -10,6 +10,43 @@ private func dragTestEntry(_ name: String) -> CatalogEntry {
 }
 
 @MainActor
+private final class ManualDragClock {
+    private(set) var nowMs: Int = 0
+    private var nextSeq: Int = 0
+    private var scheduled: [(dueMs: Int, seq: Int, work: DispatchWorkItem)] = []
+
+    var nowDate: Date { Date(timeIntervalSinceReferenceDate: Double(nowMs) / 1000.0) }
+
+    func install(on grid: LauncherGridView) {
+        grid.dragNow = { [weak self] in self?.nowDate ?? Date(timeIntervalSinceReferenceDate: 0) }
+        grid.scheduleDragWork = { [weak self] delay, work in
+            guard let self else { return }
+            let due = self.nowMs + Int((delay * 1000.0).rounded())
+            self.nextSeq += 1
+            self.scheduled.append((due, self.nextSeq, work))
+        }
+    }
+
+    func advance(by ms: Int) {
+        let target = nowMs + ms
+        while let idx = scheduled.enumerated()
+            .filter({ $0.element.dueMs <= target })
+            .min(by: {
+                if $0.element.dueMs != $1.element.dueMs { return $0.element.dueMs < $1.element.dueMs }
+                return $0.element.seq < $1.element.seq
+            })?.offset
+        {
+            let entry = scheduled.remove(at: idx)
+            if entry.dueMs > nowMs { nowMs = entry.dueMs }
+            if !entry.work.isCancelled {
+                entry.work.perform()
+            }
+        }
+        nowMs = target
+    }
+}
+
+@MainActor
 private func makeDragHarness(
     items: [LauncherItem],
     catalog: [CatalogEntry],
@@ -46,19 +83,21 @@ private func sendMouse(
 }
 
 @MainActor
-@Test func fastDragReleaseBeforeDebounceAnimatesDisplacedLanding() throws {
+@Test func TH09FastDragReleaseBeforeDebounceAnimatesDisplacedLanding() throws {
     let entries = ["A", "B", "C"].map(dragTestEntry)
     let apps = entries.map(LauncherApplication.init)
     let items = apps.map(LauncherItem.app)
     let (window, grid) = makeDragHarness(items: items, catalog: entries)
     defer { window.orderOut(nil) }
 
+    let clock = ManualDragClock()
+    clock.install(on: grid)
+
     var drops: [(UUID, LauncherGridView.Drop)] = []
     grid.onDrop = { id, drop in drops.append((id, drop)) }
 
     let tileA = try #require(grid.subviews.first)
-    let tileB = grid.subviews[1]
-    // Drag A straight onto B's outer edge and release immediately (< 120ms debounce).
+    let tileB = try #require(grid.subviews.count > 1 ? grid.subviews[1] : nil)
     let start = NSPoint(x: tileA.frame.midX, y: tileA.frame.midY)
     let edgeOfB = NSPoint(x: tileB.frame.minX + 6, y: tileB.frame.midY)
 
@@ -66,61 +105,92 @@ private func sendMouse(
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: edgeOfB, timestamp: 1.02)
     sendMouse(.leftMouseUp, in: window, grid: grid, at: edgeOfB, timestamp: 1.04)
 
-    #expect(drops.count == 1)
+    try #require(drops.count == 1)
     #expect(drops[0].0 == apps[0].id)
     #expect(!drops[0].1.merge)
     #expect(drops[0].1.gridTarget == LauncherGridPoint(column: 1, row: 0))
     #expect(grid.lastLandingUsedReflowAnimation)
+
+    clock.advance(by: 400)
+    #expect(drops.count == 1)
 }
 
 @MainActor
-@Test func mergeZoneShortDwellReflowsWhileSustainedDwellMerges() async throws {
+@Test func TH09MergeZoneShortDwellReflowsWhileSustainedDwellMerges() throws {
     let entries = ["A", "B", "C"].map(dragTestEntry)
     let apps = entries.map(LauncherApplication.init)
     let items = apps.map(LauncherItem.app)
     let (window, grid) = makeDragHarness(items: items, catalog: entries)
     defer { window.orderOut(nil) }
 
+    let clock = ManualDragClock()
+    clock.install(on: grid)
+
     var drops: [(UUID, LauncherGridView.Drop)] = []
     grid.onDrop = { id, drop in drops.append((id, drop)) }
 
     let tileA = try #require(grid.subviews.first)
-    let tileB = grid.subviews[1]
+    let tileB = try #require(grid.subviews.count > 1 ? grid.subviews[1] : nil)
     let start = NSPoint(x: tileA.frame.midX, y: tileA.frame.midY)
     let centerB = NSPoint(x: tileB.frame.midX, y: tileB.frame.midY)
 
-    // 1. Short dwell (< 300ms) inside B's center 50%×50% merge zone: must NOT merge, must push-away with animation.
+    // 1. Short dwell (< 300ms) inside B's center merge zone: no merge, push-away with animation.
     sendMouse(.leftMouseDown, in: window, grid: grid, at: start, timestamp: 1)
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: centerB, timestamp: 1.05)
+    clock.advance(by: 100)
     #expect(!grid.isMergeArmedForTesting)
-    sendMouse(.leftMouseUp, in: window, grid: grid, at: centerB, timestamp: 1.08)
+    sendMouse(.leftMouseUp, in: window, grid: grid, at: centerB, timestamp: 1.15)
 
-    #expect(drops.count == 1)
+    try #require(drops.count == 1)
     #expect(!drops[0].1.merge)
     #expect(grid.lastLandingUsedReflowAnimation)
 
-    // Reset layout cleanly and test sustained dwell (>= 300ms) in merge zone.
+    // Advancing to 400ms after release must not fire a second drop or re-arm merge.
+    clock.advance(by: 300)
+    #expect(drops.count == 1)
+    #expect(!grid.isMergeArmedForTesting)
+
+    // 2. Dragging out of the merge zone cancels the old merge work so it cannot re-arm later.
+    drops.removeAll()
+    grid.configure(items: items, catalog: entries, folderID: nil, width: 520, height: 320)
+    let midA = try #require(grid.subviews.first)
+    let midB = try #require(grid.subviews.count > 1 ? grid.subviews[1] : nil)
+    let midStart = NSPoint(x: midA.frame.midX, y: midA.frame.midY)
+    let midCenterB = NSPoint(x: midB.frame.midX, y: midB.frame.midY)
+
+    sendMouse(.leftMouseDown, in: window, grid: grid, at: midStart, timestamp: 1.5)
+    sendMouse(.leftMouseDragged, in: window, grid: grid, at: midCenterB, timestamp: 1.55)
+    clock.advance(by: 200)
+    sendMouse(.leftMouseDragged, in: window, grid: grid, at: midStart, timestamp: 1.75)
+    clock.advance(by: 200)
+    #expect(!grid.isMergeArmedForTesting)
+    sendMouse(.leftMouseUp, in: window, grid: grid, at: midStart, timestamp: 1.95)
+    #expect(drops.isEmpty)
+
+    // 3. Sustained dwell: 299ms not armed, 300ms armed -> merges on release.
     drops.removeAll()
     grid.configure(items: items, catalog: entries, folderID: nil, width: 520, height: 320)
     let freshA = try #require(grid.subviews.first)
-    let freshB = grid.subviews[1]
+    let freshB = try #require(grid.subviews.count > 1 ? grid.subviews[1] : nil)
     let freshStart = NSPoint(x: freshA.frame.midX, y: freshA.frame.midY)
     let freshCenterB = NSPoint(x: freshB.frame.midX, y: freshB.frame.midY)
 
     sendMouse(.leftMouseDown, in: window, grid: grid, at: freshStart, timestamp: 2)
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: freshCenterB, timestamp: 2.05)
-    try await Task.sleep(for: .milliseconds(360))
+    clock.advance(by: 299)
+    #expect(!grid.isMergeArmedForTesting)
+    clock.advance(by: 1)
     #expect(grid.isMergeArmedForTesting)
-    sendMouse(.leftMouseUp, in: window, grid: grid, at: freshCenterB, timestamp: 2.42)
+    sendMouse(.leftMouseUp, in: window, grid: grid, at: freshCenterB, timestamp: 2.35)
 
-    #expect(drops.count == 1)
+    try #require(drops.count == 1)
     #expect(drops[0].0 == apps[0].id)
     #expect(drops[0].1.merge == true)
     #expect(drops[0].1.target == apps[1].id)
 }
 
 @MainActor
-@Test func popupFolderDragOutCancelsBefore280msAndLatchesAfter280ms() async throws {
+@Test func TH09PopupFolderDragOutCancelsBefore280msAndLatchesAfter280ms() throws {
     let entries = ["A", "B", "C", "D"].map(dragTestEntry)
     let apps = entries.map(LauncherApplication.init)
     let folder = LauncherFolder(title: "Group", style: .small1x1, apps: [apps[0], apps[1]])
@@ -128,33 +198,50 @@ private func sendMouse(
     let (window, grid) = makeDragHarness(items: items, catalog: entries, folderID: folder.id, width: 640, height: 420)
     defer { window.orderOut(nil) }
 
+    let clock = ManualDragClock()
+    clock.install(on: grid)
+
     var drops: [(UUID, LauncherGridView.Drop)] = []
     grid.onDrop = { id, drop in drops.append((id, drop)) }
 
     let popupFrame = grid.currentFolderPopupFrame
-    // First app sits inside the popup below its 38pt header.
     let insideAppPoint = NSPoint(x: popupFrame.minX + 56, y: popupFrame.minY + 38 + 48)
     let outsidePoint = NSPoint(x: popupFrame.maxX + 60, y: popupFrame.midY)
 
-    // 1. Drag outside popup and release BEFORE 280ms -> must cancel cleanly without dropping.
+    // 1. Drag outside popup and release before 280ms -> cancels cleanly; advancing to 400ms must not fire drop.
     sendMouse(.leftMouseDown, in: window, grid: grid, at: insideAppPoint, timestamp: 1)
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: outsidePoint, timestamp: 1.05)
+    clock.advance(by: 150)
     #expect(!grid.isOutsideArmedForTesting)
-    sendMouse(.leftMouseUp, in: window, grid: grid, at: outsidePoint, timestamp: 1.10)
+    sendMouse(.leftMouseUp, in: window, grid: grid, at: outsidePoint, timestamp: 1.20)
+    #expect(drops.isEmpty)
+    clock.advance(by: 250)
+    #expect(drops.isEmpty)
+    #expect(!grid.isOutsideArmedForTesting)
+
+    // 2. Drag outside then back inside before 280ms -> cancels old outsideWork so it never arms later.
+    sendMouse(.leftMouseDown, in: window, grid: grid, at: insideAppPoint, timestamp: 1.5)
+    sendMouse(.leftMouseDragged, in: window, grid: grid, at: outsidePoint, timestamp: 1.55)
+    clock.advance(by: 200)
+    sendMouse(.leftMouseDragged, in: window, grid: grid, at: insideAppPoint, timestamp: 1.75)
+    clock.advance(by: 200)
+    #expect(!grid.isOutsideArmedForTesting)
+    sendMouse(.leftMouseUp, in: window, grid: grid, at: insideAppPoint, timestamp: 1.95)
     #expect(drops.isEmpty)
 
-    // 2. Drag outside popup, hold >= 280ms so `outsideArmed` latches, then move BACK over the
-    //    old popup area and release -> must stay latched and drop onto the desktop!
+    // 3. Drag outside: 279ms not latched, 280ms latched; moving back over popup stays latched and drops outside.
     sendMouse(.leftMouseDown, in: window, grid: grid, at: insideAppPoint, timestamp: 2)
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: outsidePoint, timestamp: 2.05)
-    try await Task.sleep(for: .milliseconds(340))
+    clock.advance(by: 279)
+    #expect(!grid.isOutsideArmedForTesting)
+    clock.advance(by: 1)
     #expect(grid.isOutsideArmedForTesting)
 
     let backOverPopup = NSPoint(x: popupFrame.midX, y: popupFrame.midY)
     sendMouse(.leftMouseDragged, in: window, grid: grid, at: backOverPopup, timestamp: 2.40)
     sendMouse(.leftMouseUp, in: window, grid: grid, at: backOverPopup, timestamp: 2.45)
 
-    #expect(drops.count == 1)
+    try #require(drops.count == 1)
     #expect(drops[0].1.outsideFolder == true)
     #expect(drops[0].1.gridTarget != nil)
 }

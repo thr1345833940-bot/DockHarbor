@@ -911,3 +911,198 @@ private func sendLauncherDrag(window: NSWindow, grid: LauncherGridView, from gri
     #expect(!tileLarge.isHovered)
     #expect(tileLarge.layer?.backgroundColor == NSColor.clear.cgColor)
 }
+
+@MainActor
+@Test func TH02InstalledDropPersists() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LauncherLayoutStore(directory: directory)
+    let folderA = LauncherFolder(title: "A", apps: [])
+    let folderB = LauncherFolder(title: "B", apps: [])
+    try store.save(LauncherLayout(items: [.folder(folderA), .folder(folderB)]))
+    let controller = LauncherPanelController(
+        catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: store)
+    let installedDrop = try #require(controller.grid.onDrop)
+    installedDrop(folderB.id, .init(target: folderA.id, merge: false, after: false, outsideFolder: false, exactBefore: true))
+
+    let reopened = LauncherLayoutStore(directory: directory).layout
+    #expect(reopened.items.map(\.id) == [folderB.id, folderA.id])
+    for item in reopened.items {
+        guard case .folder(let folder) = item else {
+            Issue.record("Expected empty folder")
+            continue
+        }
+        #expect(folder.apps.isEmpty)
+    }
+}
+
+@MainActor
+@Test func TH03ConfirmedImport() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LauncherLayoutStore(directory: directory)
+    let folderA = LauncherFolder(title: "A", apps: [])
+    let folderB = LauncherFolder(title: "B", apps: [])
+    let folderC = LauncherFolder(title: "C", apps: [])
+    let layoutA = LauncherLayout(items: [.folder(folderA)])
+    let layoutB = LauncherLayout(items: [.folder(folderB)])
+    let layoutC = LauncherLayout(items: [.folder(folderC)])
+    try store.save(layoutA)
+
+    let controller = LauncherPanelController(
+        catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: store)
+
+    let decodedB = try LauncherLayoutStore.decode(JSONEncoder().encode(layoutB))
+    controller.commitConfirmedDesktopImport(decodedB, parent: nil)
+
+    #expect(LauncherLayoutStore(directory: directory).layout.items.map(\.id) == [folderB.id])
+    let backups1 = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.contains("before-import-") }
+    try #require(backups1.count == 1)
+    let backup1Layout = try LauncherLayoutStore.decode(Data(contentsOf: backups1[0]))
+    #expect(backup1Layout.items.map(\.id) == [folderA.id])
+
+    let decodedC = try LauncherLayoutStore.decode(JSONEncoder().encode(layoutC))
+    controller.commitConfirmedDesktopImport(decodedC, parent: nil)
+
+    #expect(LauncherLayoutStore(directory: directory).layout.items.map(\.id) == [folderC.id])
+    let backups2 = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.contains("before-import-") }
+    try #require(backups2.count == 2)
+    let backupIDs = try Set(backups2.map { url in
+        try LauncherLayoutStore.decode(Data(contentsOf: url)).items.map(\.id)
+    })
+    #expect(backupIDs == Set([[folderA.id], [folderB.id]]))
+}
+
+@MainActor
+@Test func TH14CorruptLayoutRecovery() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let layoutURL = directory.appendingPathComponent("launcher-layout.json")
+    let corruptData = Data([0x7B, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x73, 0x22, 0x3A, 0xFF, 0xFE])
+    try corruptData.write(to: layoutURL)
+
+    let firstStore = LauncherLayoutStore(directory: directory)
+    #expect(firstStore.layout == LauncherLayout())
+    let quarantined1 = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.contains(".invalid-") }
+    try #require(quarantined1.count == 1)
+    #expect(try Data(contentsOf: quarantined1[0]) == corruptData)
+
+    let secondStore = LauncherLayoutStore(directory: directory)
+    #expect(secondStore.layout == LauncherLayout())
+    let quarantined2 = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.contains(".invalid-") }
+    #expect(quarantined2.count == 1)
+
+    let folder = LauncherFolder(title: "Recovered", apps: [])
+    try secondStore.save(LauncherLayout(items: [.folder(folder)]))
+    let reopened = LauncherLayoutStore(directory: directory)
+    #expect(reopened.layout.items.map(\.id) == [folder.id])
+    let quarantined3 = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.contains(".invalid-") }
+    #expect(quarantined3 == quarantined1)
+}
+
+@MainActor
+@Test func TH14InvalidReplacement() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LauncherLayoutStore(directory: directory)
+    let folderA = LauncherFolder(title: "A", apps: [])
+    let validLayout = LauncherLayout(items: [.folder(folderA)])
+    try store.save(validLayout)
+
+    let layoutURL = directory.appendingPathComponent("launcher-layout.json")
+    let originalBytes = try Data(contentsOf: layoutURL)
+    let backupsBefore = try Set(
+        FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.contains("before-import-") }
+            .map(\.lastPathComponent)
+    )
+
+    let dupID = UUID()
+    let dup1 = LauncherFolder(id: dupID, title: "Dup1", apps: [])
+    let dup2 = LauncherFolder(id: dupID, title: "Dup2", apps: [])
+    let invalid = LauncherLayout(items: [.folder(dup1), .folder(dup2)])
+    #expect(throws: (any Error).self) {
+        try store.save(invalid, backingUpCurrent: true)
+    }
+
+    #expect(try Data(contentsOf: layoutURL) == originalBytes)
+    #expect(store.layout == validLayout)
+    let backupsAfter = try Set(
+        FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.contains("before-import-") }
+            .map(\.lastPathComponent)
+    )
+    #expect(backupsAfter == backupsBefore)
+}
+
+private enum TH25PreviewMode: String, Sendable, CustomTestStringConvertible {
+    case validPreview = "valid-preview"
+    case stalePreviewUnknownID = "stale-preview-unknown-id"
+    var testDescription: String { rawValue }
+}
+
+@MainActor
+@Test(arguments: [TH25PreviewMode.validPreview, .stalePreviewUnknownID])
+private func TH25PreviewCommit(_ mode: TH25PreviewMode) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("th25-\(mode.rawValue)-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let folderA = LauncherFolder(title: "A", style: .small1x1, apps: [])
+    let folderB = LauncherFolder(title: "B", style: .small1x1, apps: [])
+    let initial = LauncherLayout(
+        items: [.folder(folderA), .folder(folderB)],
+        gridColumns: 4,
+        positions: [
+            folderA.id: LauncherGridPoint(column: 0, row: 0),
+            folderB.id: LauncherGridPoint(column: 1, row: 0),
+        ])
+    let store = LauncherLayoutStore(directory: directory)
+    try store.save(initial)
+
+    let controller = LauncherPanelController(
+        catalog: AppCatalogService(scan: { _ in [] }),
+        recents: RecentAppsService(persistence: Persistence(directory: directory)),
+        layoutStore: store)
+    let installedDrop = try #require(controller.grid.onDrop)
+
+    let phantomID = UUID()
+    let secondPreviewID = (mode == .validPreview) ? folderB.id : phantomID
+    let preview = [
+        LauncherGridPlacement(id: folderA.id, column: 2, row: 0, width: 1, height: 1),
+        LauncherGridPlacement(id: secondPreviewID, column: 1, row: 1, width: 1, height: 1),
+    ]
+    installedDrop(
+        folderA.id,
+        .init(
+            target: nil,
+            merge: false,
+            after: false,
+            outsideFolder: false,
+            exactBefore: false,
+            gridTarget: LauncherGridPoint(column: 2, row: 0),
+            gridColumns: 4,
+            solvedPlacements: preview))
+
+    let reopened = LauncherLayoutStore(directory: directory).layout
+    #expect(reopened.gridColumns == 4, "mode=\(mode.rawValue)")
+    #expect(reopened.positions[folderA.id] == LauncherGridPoint(column: 2, row: 0), "mode=\(mode.rawValue)")
+    switch mode {
+    case .validPreview:
+        #expect(reopened.positions[folderB.id] == LauncherGridPoint(column: 1, row: 1), "mode=\(mode.rawValue)")
+        #expect(Set(reopened.items.map(\.id)) == Set([folderA.id, folderB.id]))
+    case .stalePreviewUnknownID:
+        #expect(reopened.positions[folderB.id] == LauncherGridPoint(column: 1, row: 0), "mode=\(mode.rawValue)")
+        #expect(reopened.positions[phantomID] == nil, "mode=\(mode.rawValue)")
+        #expect(!reopened.items.contains { $0.id == phantomID }, "mode=\(mode.rawValue)")
+    }
+}

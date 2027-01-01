@@ -132,7 +132,16 @@ enum SystemCatalog {
     /// Only the ones that actually exist: iCloud Drive is absent on a Mac not signed in, and an
     /// entry that opens nothing is worse than no entry.
     static func folders(fileManager: FileManager = .default) -> [CatalogEntry] {
-        let home = fileManager.homeDirectoryForCurrentUser
+        folders(
+            home: fileManager.homeDirectoryForCurrentUser,
+            applications: URL(fileURLWithPath: "/Applications"),
+            utilities: URL(fileURLWithPath: "/System/Applications/Utilities"),
+            fileManager: fileManager)
+    }
+
+    static func folders(
+        home: URL, applications: URL, utilities: URL, fileManager: FileManager = .default
+    ) -> [CatalogEntry] {
         // Translated here rather than read from `FileManager.displayName(atPath:)`, which answers
         // the *account's* folder name for the home directory — "hossain" rather than "Home" — so it
         // would be right for nine of these and wrong for the one the list opens with. Finder's own
@@ -154,9 +163,9 @@ enum SystemCatalog {
             (String(localized: "iCloud Drive", comment: "Folder, as Finder names it"),
              home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")),
             (String(localized: "Applications", comment: "Folder, as Finder names it"),
-             URL(fileURLWithPath: "/Applications")),
+             applications),
             (String(localized: "Utilities", comment: "Launcher heading, Apple's own category name"),
-             URL(fileURLWithPath: "/System/Applications/Utilities")),
+             utilities),
         ]
 
         return candidates.compactMap { name, url in

@@ -67,14 +67,29 @@ import Testing
 
 // MARK: - Folders
 
+private func makeTH17FolderFixture() throws -> (root: URL, home: URL, downloads: URL, apps: URL, utilities: URL) {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let home = root.appendingPathComponent("Home")
+    let downloads = home.appendingPathComponent("Downloads")
+    let pictures = home.appendingPathComponent("Pictures")
+    let apps = root.appendingPathComponent("Applications")
+    let utilities = root.appendingPathComponent("MissingUtilities")
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+    try Data("not-a-directory".utf8).write(to: pictures)
+    return (root, home, downloads, apps, utilities)
+}
+
 @MainActor
-@Test func foldersAreOnesThatExist() {
-    let folders = SystemCatalog.folders()
-    let names = folders.map(\.name)
-    #expect(names.contains("Home"))
-    #expect(names.contains("Applications"))
+@Test func TH17FoldersAreOnesThatExist() throws {
+    let fixture = try makeTH17FolderFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+    let folders = SystemCatalog.folders(
+        home: fixture.home, applications: fixture.apps, utilities: fixture.utilities)
+    #expect(folders.map { $0.url?.path } == [fixture.home.path, fixture.downloads.path, fixture.apps.path])
     for folder in folders {
-        let url = try! #require(folder.url)
+        let url = try #require(folder.url)
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(folder.category == .folders)
         #expect(folder.symbolName == "folder")
@@ -145,18 +160,32 @@ import Testing
 
 /// One search has to reach all of it — that is the reason for appending rather than adding a mode.
 @MainActor
-@Test func oneSearchReachesApplicationsPanesFoldersAndPower() {
+@Test func TH17OneSearchReachesApplicationsPanesFoldersAndPower() throws {
+    let fixture = try makeTH17FolderFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let safariURL = URL(fileURLWithPath: "/Applications/Safari.app")
+    let displaysURL = try #require(URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension"))
+    let displays = CatalogEntry(
+        action: .open(displaysURL),
+        name: "Displays",
+        category: .systemSettings,
+        symbolName: "gearshape")
+    let fixtureFolders = SystemCatalog.folders(
+        home: fixture.home, applications: fixture.apps, utilities: fixture.utilities)
+    let downloadsEntry = try #require(fixtureFolders.first { $0.url?.path == fixture.downloads.path })
+    let downloadsURL = try #require(downloadsEntry.url)
     let entries = [
-        CatalogEntry(url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari"),
-    ] + SystemCatalog.settingsPanes() + SystemCatalog.folders() + SystemCatalog.power()
+        CatalogEntry(url: safariURL, name: "Safari"),
+        displays,
+    ] + fixtureFolders + SystemCatalog.power()
 
-    func firstMatch(_ query: String) -> String? {
-        LauncherContent.matches(in: entries, query: query).first?.name
+    func firstAction(_ query: String) -> CatalogEntry.Action? {
+        LauncherContent.matches(in: entries, query: query).first?.action
     }
-    #expect(firstMatch("safa") == "Safari")
-    #expect(firstMatch("displ") == "Displays")
-    #expect(firstMatch("downl") == "Downloads")
-    #expect(firstMatch("restart") == "Restart…")
+    #expect(firstAction("safa") == .launch(safariURL))
+    #expect(firstAction("displ") == .open(displaysURL))
+    #expect(firstAction(downloadsEntry.name) == .open(downloadsURL))
+    #expect(firstAction(PowerAction.restart.searchName) == .power(.restart))
 }
 
 /// The button row is laid out straight from `allCases`, so that order *is* the on-screen order.
@@ -177,12 +206,16 @@ import Testing
 /// The folders keep the Finder's sidebar order rather than becoming an alphabetical list starting
 /// with Applications.
 @MainActor
-@Test func theFolderSectionKeepsTheFinderOrder() {
+@Test func TH17TheFolderSectionKeepsTheFinderOrder() throws {
+    let fixture = try makeTH17FolderFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let expected = SystemCatalog.folders(
+        home: fixture.home, applications: fixture.apps, utilities: fixture.utilities)
     let sections = LauncherContent.sections(
-        source: .allApps, entries: SystemCatalog.folders(), query: "")
-    let folders = try! #require(sections.first { $0.title == "Folders" })
-    #expect(folders.entries.first?.name == "Home")
-    #expect(folders.entries.map(\.name) == SystemCatalog.folders().map(\.name))
+        source: .allApps, entries: expected, query: "")
+    let folders = try #require(sections.first { $0.title == "Folders" })
+    #expect(folders.entries.map { $0.url?.path } == [fixture.home.path, fixture.downloads.path, fixture.apps.path])
+    #expect(folders.entries.map(\.name) == expected.map(\.name))
 }
 
 /// Applications are still sorted by name — the exception is only for the system sections.
@@ -194,4 +227,75 @@ import Testing
     }
     let sections = LauncherContent.sections(source: .allApps, entries: entries, query: "")
     #expect(sections.first?.entries.map(\.name) == ["Alpha", "Mid", "Zed"])
+}
+
+@MainActor
+@Test func TH24PaneDirectory() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("th24-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func writeAppex(
+        folder: String,
+        bundleID: String,
+        displayName: String,
+        extensionPoint: String = "com.apple.Settings.extension.ui",
+        allowsScheme: Bool = true,
+        representations: [[String: Any]]
+    ) throws {
+        let contents = root.appendingPathComponent("\(folder).appex/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": bundleID,
+            "CFBundlePackageType": "XPC!",
+            "CFBundleDisplayName": displayName,
+            "EXAppExtensionAttributes": [
+                "EXExtensionPointIdentifier": extensionPoint,
+                "SettingsExtensionAttributes": [
+                    "allowsXAppleSystemPreferencesURLScheme": allowsScheme,
+                    "representations": representations,
+                ],
+            ],
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    let validID = "com.example.settings.mixed"
+    try writeAppex(
+        folder: "Mixed",
+        bundleID: validID,
+        displayName: "Mixed Pane",
+        representations: [["hidden": false], ["hidden": true]])
+    try writeAppex(
+        folder: "AllHidden",
+        bundleID: "com.example.settings.hidden",
+        displayName: "Hidden Pane",
+        representations: [["hidden": true], ["hidden": true]])
+    try writeAppex(
+        folder: "WrongPoint",
+        bundleID: "com.example.settings.wrongpoint",
+        displayName: "Wrong Point",
+        extensionPoint: "com.apple.Other.extension.ui",
+        representations: [["hidden": false]])
+    try writeAppex(
+        folder: "NoScheme",
+        bundleID: "com.example.settings.noscheme",
+        displayName: "No Scheme",
+        allowsScheme: false,
+        representations: [["hidden": false]])
+
+    let panes = SystemCatalog.settingsPanes(in: root)
+    #expect(panes.count == 1)
+    let pane = try #require(panes.first)
+    let expectedURL = try #require(URL(string: "x-apple.systempreferences:\(validID)"))
+    #expect(pane.action == .open(expectedURL))
+    #expect(pane.url == expectedURL)
+    #expect(pane.category == .systemSettings)
+    #expect(pane.name == "Mixed Pane")
+
+    let missingPlist = root.appendingPathComponent("MissingPlist.appex/Contents")
+    try FileManager.default.createDirectory(at: missingPlist, withIntermediateDirectories: true)
+    let afterMissing = SystemCatalog.settingsPanes(in: root)
+    #expect(afterMissing == panes)
 }

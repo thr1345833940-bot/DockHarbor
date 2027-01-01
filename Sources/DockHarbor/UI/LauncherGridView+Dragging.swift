@@ -171,7 +171,7 @@ extension LauncherGridView {
                 self.updateDragTarget(id: id, point: self.lastDragPoint)
             }
             outsideWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+            scheduleDragWork(0.28, work)
         } else if !rawOutside && !outsideArmed {
             // Only cancel arming if the user moved back in before the 280ms commit threshold.
             // Once armed (`outsideArmed == true`), stay latched in desktop drop mode so the
@@ -218,7 +218,7 @@ extension LauncherGridView {
             self.applyPreviewPlacements(solved, draggedID: draggedID, animated: true)
         }
         reflowWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reflowDebounceDelay, execute: work)
+        scheduleDragWork(Self.reflowDebounceDelay, work)
     }
 
     private func applyPreviewPlacements(
@@ -332,7 +332,7 @@ extension LauncherGridView {
                     mergeWork?.cancel()
                     mergeArmed = false
                     hoverID = mergeHit.id
-                    hoverSince = Date()
+                    hoverSince = dragNow()
                     let session = dragSessionID
                     let targetID = mergeHit.id
                     let targetFrame = mergeHit.frame
@@ -343,7 +343,7 @@ extension LauncherGridView {
                         self.updateMergeIndicator(for: targetFrame)
                     }
                     mergeWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.mergeDwellDelay, execute: work)
+                    scheduleDragWork(Self.mergeDwellDelay, work)
                 }
                 if mergeArmed {
                     updateMergeIndicator(for: mergeHit.frame)
@@ -475,7 +475,7 @@ extension LauncherGridView {
             }
             let shouldMerge = mergeTarget != nil
                 && hoverID == mergeTarget?.id
-                && (mergeArmed || Date().timeIntervalSince(hoverSince) >= Self.mergeDwellDelay)
+                && (mergeArmed || dragNow().timeIntervalSince(hoverSince) >= Self.mergeDwellDelay)
             if shouldMerge, let targetID = mergeTarget?.id {
                 let targetFrame = mergeTarget!.frame
                 completeMergeLanding(id: id, targetID: targetID, targetFrame: targetFrame)

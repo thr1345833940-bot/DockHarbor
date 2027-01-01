@@ -445,10 +445,27 @@ final class WindowService {
     }
 
     /// Read the live focus before acting; the cached focus can lag behind rapid clicks.
+    nonisolated static func toggleExternal(
+        targetPID: pid_t, frontmostPID: pid_t?, window: AppWindow,
+        matchesFocus: () -> Bool, minimize: () -> Bool, raise: () -> Bool
+    ) -> Bool {
+        let frontmost = frontmostPID == targetPID
+        if frontmost && !window.isMinimized && !window.isFullScreen
+            && !window.isOffSpace && !window.isMenuProxy,
+           WindowInteractionPolicy.shouldMinimize(
+               frontmost: frontmost, focused: matchesFocus(),
+               minimized: window.isMinimized, fullScreen: window.isFullScreen,
+               offSpace: window.isOffSpace, menuProxy: window.isMenuProxy) {
+            return minimize()
+        }
+        return raise()
+    }
+
     @discardableResult
     func toggleWindow(_ reference: WindowRef) -> Bool {
         invalidateActivationRequest()
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == reference.pid
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontmost = frontmostPID == reference.pid
         if reference.pid == WindowService.ownPID {
             guard let window = resolveOwn(reference) else { return false }
             if WindowInteractionPolicy.shouldMinimize(frontmost: frontmost, focused: window.isKeyWindow,
@@ -462,24 +479,23 @@ final class WindowService {
             return true
         }
         guard let window = resolve(reference) else { return false }
-        if frontmost && !window.isMinimized && !window.isFullScreen
-            && !window.isOffSpace && !window.isMenuProxy {
-            let app = AXUIElementCreateApplication(reference.pid)
-            AXUIElementSetMessagingTimeout(app, WindowService.messagingTimeout)
-            let focused = element(app, kAXFocusedWindowAttribute)
-            let matchesFocus = focused.map { candidate in
-                if CFEqual(candidate, window.element) { return true }
-                guard let number = Self.windowNumber(candidate) else { return false }
-                return number == Self.windowNumber(window.element)
-            } ?? false
-            if WindowInteractionPolicy.shouldMinimize(frontmost: frontmost, focused: matchesFocus,
-                minimized: window.isMinimized, fullScreen: window.isFullScreen,
-                offSpace: window.isOffSpace, menuProxy: window.isMenuProxy) {
-                return AXUIElementSetAttributeValue(
+        return Self.toggleExternal(
+            targetPID: reference.pid, frontmostPID: frontmostPID, window: window,
+            matchesFocus: {
+                let app = AXUIElementCreateApplication(reference.pid)
+                AXUIElementSetMessagingTimeout(app, WindowService.messagingTimeout)
+                let focused = element(app, kAXFocusedWindowAttribute)
+                return focused.map { candidate in
+                    if CFEqual(candidate, window.element) { return true }
+                    guard let number = Self.windowNumber(candidate) else { return false }
+                    return number == Self.windowNumber(window.element)
+                } ?? false
+            },
+            minimize: {
+                AXUIElementSetAttributeValue(
                     window.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
-            }
-        }
-        return raise(window, pid: reference.pid)
+            },
+            raise: { raise(window, pid: reference.pid) })
     }
 
     @discardableResult
@@ -735,6 +751,14 @@ final class WindowService {
         return true
     }
 
+    nonisolated static func pressUniqueProxy(
+        _ candidates: [AppWindow], original: AXUIElement, press: (AXUIElement) -> Void
+    ) {
+        guard candidates.count == 1, let candidate = candidates.first,
+              candidate.isMenuProxy, CFEqual(candidate.element, original) else { return }
+        press(original)
+    }
+
     /// True means the window activation request was handled, potentially through app activation
     /// or a delayed Window menu press. False means the target process is no longer available.
     @discardableResult
@@ -756,9 +780,8 @@ final class WindowService {
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                       self.string(of: item, kAXTitleAttribute) == title else { return }
                 let current = self.listableWindows(for: pid).filter { $0.title == title }
-                guard current.count == 1 else { return }
-                if current.first.map({ $0.isMenuProxy && CFEqual($0.element, item) }) == true {
-                    AXUIElementPerformAction(item, kAXPressAction as CFString)
+                Self.pressUniqueProxy(current, original: item) { element in
+                    AXUIElementPerformAction(element, kAXPressAction as CFString)
                 }
             }
             return true

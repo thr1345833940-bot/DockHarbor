@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import DockHarbor
 
@@ -120,5 +121,87 @@ import Testing
         #expect(!WindowClearance.isEligibleSubrole("AXDialog", size: CGSize(width: 800, height: 600)))
         #expect(!WindowClearance.isEligibleSubrole("AXSystemDialog", size: CGSize(width: 800, height: 600)))
         #expect(!WindowClearance.isEligibleSubrole("AXFloatingWindow", size: CGSize(width: 800, height: 600)))
+    }
+
+    @Test func TH11RestoreLease() {
+        // 1. Two windows, both suspend paths succeed -> disable once; early return triggers defer -> [disable, enable].
+        var log1: [String] = []
+        do {
+            var lease = EnhancedUISuspension()
+            defer { lease.restore { log1.append("enable") } }
+            for i in 0..<2 {
+                lease.suspendIfNeeded(
+                    enabled: { true },
+                    disable: { log1.append("disable"); return true })
+                #expect(lease.isSuspended)
+                if i == 1 { break }
+            }
+        }
+        #expect(log1 == ["disable", "enable"])
+
+        // 2. Never enabled -> empty log.
+        var log2: [String] = []
+        do {
+            var lease = EnhancedUISuspension()
+            defer { lease.restore { log2.append("enable") } }
+            lease.suspendIfNeeded(
+                enabled: { false },
+                disable: { log2.append("disable"); return true })
+            #expect(!lease.isSuspended)
+        }
+        #expect(log2.isEmpty)
+
+        // 3. First disable fails, second succeeds -> [attempt, attempt, enable].
+        var log3: [String] = []
+        var attempts = 0
+        do {
+            var lease = EnhancedUISuspension()
+            defer { lease.restore { log3.append("enable") } }
+            for _ in 0..<2 {
+                lease.suspendIfNeeded(
+                    enabled: { true },
+                    disable: {
+                        attempts += 1
+                        log3.append("attempt")
+                        return attempts == 2
+                    })
+            }
+            #expect(lease.isSuspended)
+        }
+        #expect(log3 == ["attempt", "attempt", "enable"])
+
+        // 4. Consecutive restores do not duplicate enable.
+        var enableCount = 0
+        var lease4 = EnhancedUISuspension()
+        lease4.suspendIfNeeded(enabled: { true }, disable: { true })
+        #expect(lease4.isSuspended)
+        lease4.restore { enableCount += 1 }
+        #expect(!lease4.isSuspended)
+        lease4.restore { enableCount += 1 }
+        #expect(enableCount == 1)
+    }
+
+    @MainActor
+    @Test func TH12DragGate() {
+        for buttons in [0, 2] {
+            var delays: [TimeInterval] = []
+            let deferred = WindowClearanceService.deferWhileDragging(buttons: buttons) { delays.append($0) }
+            #expect(deferred == false, "buttons=\(buttons)")
+            #expect(delays.isEmpty, "buttons=\(buttons)")
+        }
+
+        for buttons in [1, 3] {
+            var delays: [TimeInterval] = []
+            let deferred = WindowClearanceService.deferWhileDragging(buttons: buttons) { delays.append($0) }
+            #expect(deferred == true, "buttons=\(buttons)")
+            #expect(delays == [0.16], "buttons=\(buttons)")
+        }
+
+        var seqDelays: [TimeInterval] = []
+        let results = [1, 1, 0].map {
+            WindowClearanceService.deferWhileDragging(buttons: $0) { seqDelays.append($0) }
+        }
+        #expect(results == [true, true, false])
+        #expect(seqDelays == [0.16, 0.16])
     }
 }

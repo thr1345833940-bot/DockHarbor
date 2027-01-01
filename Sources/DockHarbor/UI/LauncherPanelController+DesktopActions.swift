@@ -748,6 +748,14 @@ extension LauncherPanelController {
         }
     }
 
+    func commitConfirmedDesktopImport(_ layout: LauncherLayout, parent: NSWindow? = nil) {
+        var imported = layout
+        imported.includeInstalledApps(catalog.entries)
+        folderID = nil
+        saveLayout(imported, parent: parent, backingUpCurrent: true)
+        if panel.isVisible { scrollToTop() }
+    }
+
     func importDesktop(parent: NSWindow? = nil) {
         let chooser = NSOpenPanel()
         chooser.allowedContentTypes = [.json]
@@ -762,11 +770,7 @@ extension LauncherPanelController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.confirm(String(localized: "Replace Desktop Layout?"), detail: url.lastPathComponent, parent: owner) {
-                        var imported = layout
-                        imported.includeInstalledApps(self.catalog.entries)
-                        self.folderID = nil
-                        self.saveLayout(imported, parent: owner, backingUpCurrent: true)
-                        if self.panel.isVisible { self.scrollToTop() }
+                        self.commitConfirmedDesktopImport(layout, parent: owner)
                     }
                 }
             } catch {

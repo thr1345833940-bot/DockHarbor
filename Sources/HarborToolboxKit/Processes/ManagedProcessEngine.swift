@@ -90,6 +90,7 @@ public final class ManagedProcessEngine: @unchecked Sendable {
     private let leaseDirectory: URL
     private let helper: URL?
     private let changed: @Sendable () -> Void
+    private let restartDelay: @Sendable (TimeInterval) -> TimeInterval
     private var jobs: [String: Job] = [:]
     private var finished: [String: ToolProcessSnapshot] = [:]
     private var restartTokens: [String: UUID] = [:]
@@ -98,10 +99,16 @@ public final class ManagedProcessEngine: @unchecked Sendable {
     private var closing = false
     private var shutdownCallbacks: [@Sendable () -> Void] = []
 
-    public init(runtimeDirectory: URL, ptyHelper: URL?, onChange: @escaping @Sendable () -> Void = {}) {
+    public convenience init(runtimeDirectory: URL, ptyHelper: URL?, onChange: @escaping @Sendable () -> Void = {}) {
+        self.init(runtimeDirectory: runtimeDirectory, ptyHelper: ptyHelper, onChange: onChange, restartDelay: { $0 })
+    }
+
+    init(runtimeDirectory: URL, ptyHelper: URL?, onChange: @escaping @Sendable () -> Void = {},
+         restartDelay: @escaping @Sendable (TimeInterval) -> TimeInterval) {
         leaseDirectory = runtimeDirectory
         helper = ptyHelper
         changed = onChange
+        self.restartDelay = restartDelay
         try? FileManager.default.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true,
                                                    attributes: [.posixPermissions: 0o700])
         queue.async { self.loadOrphans() }
@@ -280,7 +287,8 @@ public final class ManagedProcessEngine: @unchecked Sendable {
         let history = attempts
         let plan = job.restartPlan ?? RestartPlan(tool: job.tool, args: job.args, path: job.path)
         finished[id]?.state = .starting
-        queue.asyncAfter(deadline: .now() + (job.restartPlan != nil ? 0 : pow(2, Double(history.count)))) { [weak self] in
+        let delay = job.restartPlan != nil ? 0 : restartDelay(pow(2, Double(history.count)))
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.restartTokens[id] == token else { return }
             self.launch(plan.tool, plan.args, plan.path, attempts: history)
         }

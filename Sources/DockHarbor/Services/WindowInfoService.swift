@@ -57,6 +57,7 @@ final class WindowInfoService {
     var trackedAppOverride: ((pid_t) -> (fallbackTitle: String, isRegular: Bool)?)?
     var frontmostPIDOverride: (() -> pid_t?)?
     var processScannerOverride: (@Sendable (pid_t, Bool) -> ProcessWindowScan)?
+    var fullSweepPIDsOverride: (() -> [pid_t])?
     /// Tests can advance a virtual clock while exercising the same pending work and cancellation.
     var refreshScheduler: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -427,7 +428,7 @@ final class WindowInfoService {
 
     func refresh() {
         guard !stopped else { return }
-        guard service.isTrusted else {
+        guard effectiveTrusted else {
             scanGeneration &+= 1
             guard !windowsByPID.isEmpty || !dialogPIDs.isEmpty || !fullScreenByPID.isEmpty
                 || !unresponsivePIDs.isEmpty
@@ -447,18 +448,21 @@ final class WindowInfoService {
             return
         }
 
-        let accessory = accessoryPIDs?() ?? []
-        let running = NSWorkspace.shared.runningApplications.filter {
+        let overridePIDs = fullSweepPIDsOverride?()
+        let accessory = overridePIDs == nil ? (accessoryPIDs?() ?? []) : []
+        let running = overridePIDs == nil ? NSWorkspace.shared.runningApplications.filter {
             WindowInfoService.isTracked(
                 policy: $0.activationPolicy, pid: $0.processIdentifier, accessory: accessory)
-        }
+        } : []
         // Observers first: `observe(elements:for:)` needs the app's observer to already exist, so a
         // newly launched app would otherwise go one whole refresh without per-window notifications.
         // Never ourselves: measured, `AXObserverAddNotification` on our own pid is refused with
         // `kAXErrorNotImplemented`, and we do not need it — AppKit tells us about our own windows.
-        observer.sync(pids: Set(running.map(\.processIdentifier)).subtracting([WindowService.ownPID]))
+        if overridePIDs == nil {
+            observer.sync(pids: Set(running.map(\.processIdentifier)).subtracting([WindowService.ownPID]))
+        }
 
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontmost = frontmostPIDOverride?() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         let elsewhere = offSpacePIDs?() ?? []
         let defaultWindowTitle = String(
             localized: "Window", comment: "Stand-in name for a window that has no title and no app name")
@@ -489,6 +493,17 @@ final class WindowInfoService {
                 tracksDialogs: app.activationPolicy == .regular))
         }
 
+        if let overridePIDs {
+            for pid in overridePIDs {
+                guard let info = trackedAppOverride?(pid) else { continue }
+                targets.append(ScanTarget(
+                    pid: pid, fallbackTitle: info.fallbackTitle,
+                    includeFocus: pid == frontmost,
+                    includingOffSpace: elsewhere.contains(pid),
+                    tracksDialogs: info.isRegular))
+            }
+        }
+
         if targets.isEmpty {
             publish(preservedWindows, dialogs: preservedDialogs, fullScreen: preservedFullScreen)
             return
@@ -502,6 +517,7 @@ final class WindowInfoService {
         let includeDisplays = wantsDisplays
         let displayBounds = displayBoundsSnapshot()
         let scanner = service
+        let customScanner = processScannerOverride
         let generation = scanGeneration
         let pidGenSnapshot = Dictionary(uniqueKeysWithValues: scanTargets.map {
             ($0.pid, pidGenerations[$0.pid, default: 0])
@@ -510,7 +526,7 @@ final class WindowInfoService {
             var results: [(ScanTarget, ProcessWindowScan)] = []
             results.reserveCapacity(scanTargets.count)
             for target in scanTargets {
-                let scan = scanner.scanProcessOffMain(
+                let scan = customScanner?(target.pid, target.includeFocus) ?? scanner.scanProcessOffMain(
                     pid: target.pid,
                     fallbackTitle: target.fallbackTitle,
                     includeFocus: target.includeFocus,
@@ -525,9 +541,9 @@ final class WindowInfoService {
                 guard let self else { return }
                 self.isScanning = false
                 guard !self.stopped else { return }
-                guard generation == self.scanGeneration, self.service.isTrusted else {
+                guard generation == self.scanGeneration, self.effectiveTrusted else {
                     self.pendingFullSweep = true
-                    if self.service.isTrusted, self.pending == nil { self.flushPending() }
+                    if self.effectiveTrusted, self.pending == nil { self.flushPending() }
                     return
                 }
                 var next = baseWindows
@@ -546,7 +562,9 @@ final class WindowInfoService {
                     }
                     next[target.pid] = scan.refs
                     self.recordScan(scan, for: target.pid, dialogs: &dialogs, fullScreen: &fullScreen)
-                    self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                    if customScanner == nil {
+                        self.observer.observe(elements: scan.observedElements.elements, for: target.pid)
+                    }
                     if scan.elapsed > WindowInfoService.slowApp, !scan.timedOut {
                         self.sweepsToSkip[target.pid] = WindowInfoService.slowAppSkips
                     }

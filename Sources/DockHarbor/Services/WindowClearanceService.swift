@@ -46,6 +46,12 @@ final class WindowClearanceService {
 
     private static let debounce: TimeInterval = 0.12
     private static let dragRetryDelay: TimeInterval = 0.16
+
+    static func deferWhileDragging(buttons: Int, schedule: (TimeInterval) -> Void) -> Bool {
+        guard buttons & 1 != 0 else { return false }
+        schedule(Self.dragRetryDelay)
+        return true
+    }
     private static let settleRecheckDelay: TimeInterval = 0.35
     /// Periodic safety net for apps (e.g. some Electron builds) that omit move/resize AX events.
     /// Uses `CGWindowList` geometric pre-filtering off the main thread so idle sweeps do zero AX IPC.
@@ -108,8 +114,7 @@ final class WindowClearanceService {
             return
         }
         // Never fight an active mouse drag or resize gesture; check again right after release.
-        if NSEvent.pressedMouseButtons & 1 != 0 {
-            scheduleFlush(delay: Self.dragRetryDelay)
+        if Self.deferWhileDragging(buttons: NSEvent.pressedMouseButtons, schedule: scheduleFlush(delay:)) {
             return
         }
         // Coalesce while a background pass is already in flight; completion will re-flush.
@@ -326,10 +331,10 @@ final class WindowClearanceService {
                 return (false, false, false)
             }
 
-            var disabledEnhancedUI = false
+            var enhancedUI = EnhancedUISuspension()
             var adjustedAny = false
             defer {
-                if disabledEnhancedUI {
+                enhancedUI.restore {
                     AXUIElementSetAttributeValue(
                         application, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
                 }
@@ -392,12 +397,12 @@ final class WindowClearanceService {
 
                 // Chromium / Electron / WebKit apps often ignore or mis-apply AX size/position writes
                 // while `AXEnhancedUserInterface` is enabled. Temporarily disable it during mutation.
-                if !disabledEnhancedUI && boolAttribute(application, "AXEnhancedUserInterface") == true {
-                    if isCurrent(generation), AXUIElementSetAttributeValue(
-                        application, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) == .success {
-                        disabledEnhancedUI = true
-                    }
-                }
+                enhancedUI.suspendIfNeeded(
+                    enabled: { boolAttribute(application, "AXEnhancedUserInterface") == true },
+                    disable: {
+                        isCurrent(generation) && AXUIElementSetAttributeValue(
+                            application, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) == .success
+                    })
 
                 let (moveErr, sizeErr) = apply(
                     target: target, current: current, element: element, obstacle: obstacle,
@@ -411,7 +416,7 @@ final class WindowClearanceService {
                     if rectsClose(after, current, tolerance: 2) {
                         refusalBackoff[key] = RefusalRecord(frame: current, recordedAt: now)
                         clearanceLog.info(
-                            "pid=\(pid) refused frame=\(NSStringFromRect(current), privacy: .public) target=\(NSStringFromRect(target), privacy: .public) moveErr=\(moveErr.rawValue) sizeErr=\(sizeErr.rawValue) enhanced=\(disabledEnhancedUI)")
+                            "pid=\(pid) refused frame=\(NSStringFromRect(current), privacy: .public) target=\(NSStringFromRect(target), privacy: .public) moveErr=\(moveErr.rawValue) sizeErr=\(sizeErr.rawValue) enhanced=\(enhancedUI.isSuspended)")
                     } else {
                         refusalBackoff.removeValue(forKey: key)
                         adjustedAny = true
@@ -561,5 +566,22 @@ final class WindowClearanceService {
             guard let value = AXValueCreate(.cgSize, &mutable) else { return .failure }
             return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
         }
+    }
+}
+
+struct EnhancedUISuspension {
+    private(set) var isSuspended = false
+
+    mutating func suspendIfNeeded(enabled: () -> Bool, disable: () -> Bool) {
+        guard !isSuspended, enabled() else { return }
+        if disable() {
+            isSuspended = true
+        }
+    }
+
+    mutating func restore(_ enable: () -> Void) {
+        guard isSuspended else { return }
+        enable()
+        isSuspended = false
     }
 }

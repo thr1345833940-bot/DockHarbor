@@ -127,12 +127,17 @@ enum LauncherContent {
 
     /// Pre-computes folded and pinyin search keys off the main thread so the first search keystroke
     /// does not pay ICU's one-time `Han-Latin` table load cost on the UI thread.
-    static func preheatSearchIndex(for entries: [CatalogEntry]) {
-        let names = entries.map(\.name)
-            + SystemCatalog.settingsPanes().map(\.name)
+    @discardableResult
+    static func preheatSearchIndex(
+        for entries: [CatalogEntry], systemNames: [String]? = nil
+    ) -> Task<Void, Never> {
+        let extraNames = systemNames ?? (
+            SystemCatalog.settingsPanes().map(\.name)
             + SystemCatalog.folders().map(\.name)
             + SystemCatalog.power().map(\.name)
-        Task.detached(priority: .utility) {
+        )
+        let names = entries.map(\.name) + extraNames
+        return Task.detached(priority: .utility) {
             SearchKeyCache.shared.preheat(names: names)
         }
     }

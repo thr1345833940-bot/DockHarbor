@@ -3,6 +3,8 @@
 build:
 	swift build
 
+SWIFT_TEST_FLAGS ?= --no-parallel
+
 test:
 	@BIN=$$(swift build --show-bin-path) && DOCKHARBOR_TEST_EXECUTABLE="$$BIN/DockHarbor" swift test $(SWIFT_TEST_FLAGS)
 

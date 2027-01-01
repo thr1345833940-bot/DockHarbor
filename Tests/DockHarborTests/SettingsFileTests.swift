@@ -157,3 +157,46 @@ private func refusal(_ json: String) -> SettingsFile.ReadError? {
     #expect(result.showStatusItem)
     #expect(!result.showAppsMenu)
 }
+
+@Test func TH13SequentialImports() throws {
+    var local = Settings()
+    local.suppressSystemDock = true
+    local.reserveScreenSpace = false
+    local.hasCompletedOnboarding = true
+
+    // 1. Import JSON with malformed barRows and opposite host-local flags.
+    let firstRaw = try read(#"""
+        {
+          "edge": "right",
+          "barRows": "bad",
+          "suppressSystemDock": false,
+          "reserveScreenSpace": true,
+          "hasCompletedOnboarding": false
+        }
+        """#)
+    let afterFirst = local.adopting(firstRaw)
+    #expect(afterFirst.edge == .right)
+    #expect(afterFirst.barRows == Settings().barRows)
+    #expect(afterFirst.suppressSystemDock == true)
+    #expect(afterFirst.reserveScreenSpace == false)
+    #expect(afterFirst.hasCompletedOnboarding == true)
+
+    // 2. Unrelated JSON fails read and leaves prior adopted settings unchanged.
+    var current = afterFirst
+    var threwNotSettings = false
+    do {
+        _ = try read(#"{"version": 1, "items": [], "unrelated": true}"#)
+    } catch SettingsFile.ReadError.notSettings {
+        threwNotSettings = true
+    }
+    #expect(threwNotSettings)
+    #expect(current == afterFirst)
+
+    // 3. Sequential import of minimal legacy file containing only edge=left.
+    let legacyRaw = try read(#"{"edge": "left"}"#)
+    current = current.adopting(legacyRaw)
+    #expect(current.edge == .left)
+    #expect(current.suppressSystemDock == true)
+    #expect(current.reserveScreenSpace == false)
+    #expect(current.hasCompletedOnboarding == true)
+}

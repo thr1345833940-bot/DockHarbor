@@ -2,10 +2,12 @@
 
 ## 当前基线
 
-- **v0.1.1 本地候选（2027-01-01）**：完成退出与恢复可靠性 R1–R9。统一正常退出状态与独立 POSIX 信号队列，在 AppKit 主 RunLoop（包括 modalPanel、eventTracking）投递一次性回复；冻结 Dock apply/watchdog 和工具箱新启动，先撤销输入拦截再恢复，正常停机保留 CLI/PTY 清理。3 秒记录所处阶段，5 秒或二次信号时以非零状态紧急退出，跳过可能阻塞的 atexit。强退若发生在恢复之前，原始 dirty 备份与已有 CLI 租约保留待恢复。
+- **v0.1.1 候选（2027-01-01）**：完成退出与恢复可靠性 R1–R9。统一正常退出状态与独立 POSIX 信号队列，在 AppKit 主 RunLoop（包括 modalPanel、eventTracking）投递一次性回复；冻结 Dock apply/watchdog 和工具箱新启动，先撤销输入拦截再恢复，正常停机保留 CLI/PTY 清理。3 秒记录所处阶段，5 秒或二次信号时以非零状态紧急退出，跳过可能阻塞的 atexit。强退若发生在恢复之前，原始 dirty 备份与已有 CLI 租约保留待恢复。
 - DockPrefsKit 的备份读写、偏好同步与 Dock 重启请求均显式报告失败；仅确认备份缺失或已完成恢复时开始新备份，写入成功才允许抑制，恢复同步及重启请求成功后才标 clean。损坏的备份保留，失败可重试。GUI 与离线救援持有同一支持目录的排他文件锁，兼容旧版注册的运行实例检查。`make stop` 向已注册的 GUI 实例请求退出并等待 PID 消失，失败时中止 `make run`；`make restore-dock` 对已恢复/无备份幂等，`make reset-dock` 明确重置可见性及时间参数、保留原备份。
-- 验证：使用完整 Xcode 运行 `make test`，866 项通过（DockHarbor 793、HarborToolboxKit 28、DockPrefsKit 31、TrashKit 14）；退出集成测试 7 项含 12 个场景，实际启动独立 AppKit 调试进程并发送三种信号，验证主队列/Timer 退出、真实 CLI/PTY 子进程回收、modalPanel、二次信号、失去回复及主线程阻塞时五秒超时、跨进程锁及复位。隔离 Dock 偏好为内存，备份与租约位于临时目录，故障注入涵盖写失败、损坏、同步失败、clean 标记失败、重启请求失败。六语言资源及 Info.plist lint 通过，Release 编译通过。
-- 待验：以固定签名身份生成候选包（版本 0.1.1，下一构建号 20），经用户允许后在实际安装路径验收原生 Dock 七键、真实 CGEventTap、状态菜单/右键菜单、Apple Event、升级迁移及退出后活动进程；当前仅本地源码和编译，未覆盖安装、未推送、未执行实际原生 Dock 恢复或卸载。旧版进程保持运行。异构审查阈值已到，待用户允许对外同步候选快照后按约定完成。下一步命令 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer DOCKHARBOR_VERSION=0.1.1 DOCKHARBOR_BUILD=20 DOCKHARBOR_REQUIRE_INTENTS=1 Scripts/build-app.sh release`。
+- 退出修复基线：使用完整 Xcode 运行 `make test`，866 项通过（DockHarbor 793、HarborToolboxKit 28、DockPrefsKit 31、TrashKit 14）；退出集成测试 7 项含 12 个场景，实际启动独立 AppKit 调试进程并发送三种信号，验证主队列/Timer 退出、真实 CLI/PTY 子进程回收、modalPanel、二次信号、失去回复及主线程阻塞时五秒超时、跨进程锁及复位。隔离 Dock 偏好为内存，备份与租约位于临时目录，故障注入涵盖写失败、损坏、同步失败、clean 标记失败、重启请求失败。六语言资源及 Info.plist lint 通过，Release 编译通过。
+- 回归测试（2027-01-01）：补充窗口扫描与焦点、底栏重排、启动器拖拽与布局持久化、卸载分批处理、输入拦截与子进程重启等行为测试。通过可注入的系统调用、时钟与调度器复测边界条件。`make test` 默认使用 `--no-parallel`，与 CI 一致。
+- 最新验证：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` 共 885 项，884 通过、1 跳过、0 失败，含退出集成测试。会临时改动系统登录项的实机探针默认跳过（`DOCKHARBOR_LOGIN_ITEM_PROBE` 未启用）。
+- 待验：以固定签名身份生成候选包（版本 0.1.1，下一构建号 20），经用户允许后在实际安装路径验收原生 Dock 七键、真实 CGEventTap、状态菜单/右键菜单、Apple Event、升级迁移及退出后活动进程；本轮未覆盖安装，未执行实际原生 Dock 恢复或卸载。异构审查阈值已到，待用户允许对外同步候选快照后按约定完成。下一步命令 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer DOCKHARBOR_VERSION=0.1.1 DOCKHARBOR_BUILD=20 DOCKHARBOR_REQUIRE_INTENTS=1 Scripts/build-app.sh release`。
 
 - 首个里程碑 v0.1.0（2026-12-31，build 19）：功能范围见 `CHANGELOG.md`，工具箱用法见 `TOOLBOX.md`。以完整 Xcode 执行两次 `DOCKHARBOR_VERSION=0.1.0 DOCKHARBOR_BUILD=19 DOCKHARBOR_REQUIRE_INTENTS=1 Scripts/build-app.sh release`，去除调试路径后用固定本地身份重新签名；代码与资源一致。arm64 DMG 已通过校验、只读挂载及应用严格签名验证，未覆盖安装。此包仅供本机，未用 Developer ID 签名或公证；如需公开发行，配置发行身份和公证凭证后按同版本和构建号运行 `make package`。
 

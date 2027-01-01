@@ -142,22 +142,44 @@ private let productivity = AppCategory(title: "Productivity")
     #expect(recents.bundleIDs.first == "com.example.9")
 }
 
-/// Recents are seeded from what is already running, so the launcher is useful on first launch
-/// instead of blank until the user has switched apps a few times.
+/// Recents are seeded from running apps without duplicating existing entries, capped at the limit,
+/// and reordered/persisted when reactivated.
 @MainActor
-@Test func recentsAreSeededFromRunningApps() {
-    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+@Test func TH19SeedAndReactivate() {
+    let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("dockharbor-recents-\(UUID().uuidString)")
-    let recents = RecentAppsService(persistence: Persistence(directory: directory))
-    #expect(!recents.entries().isEmpty)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let persistence = Persistence(directory: directory)
+    let a = "com.example.a"
+    let b = "com.example.b"
+    let c = "com.example.c"
+    let d = "com.example.d"
+    persistence.saveRecents([b])
+
+    let recents = RecentAppsService(persistence: persistence, limit: 3, seedIDs: [a, b, c, d])
+    #expect(recents.bundleIDs == [b, a, c])
+
+    recents.note(c)
+    #expect(recents.bundleIDs == [c, b, a])
+    #expect(persistence.loadRecents() == [c, b, a])
+
+    let reloaded = RecentAppsService(persistence: persistence, limit: 3, seedIDs: [])
+    #expect(reloaded.bundleIDs == [c, b, a])
+
+    let emptyDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("dockharbor-recents-empty-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: emptyDir) }
+    let emptyRecents = RecentAppsService(persistence: Persistence(directory: emptyDir), limit: 3, seedIDs: [])
+    #expect(emptyRecents.bundleIDs == [])
 }
 
-@Test func preheatedPinyinSearchMatchesConsistently() async {
+@Test func TH21PreheatedSearch() async {
     let entries = [entry("微信"), entry("网易有道翻译"), entry("Visual Studio Code")]
-    LauncherContent.preheatSearchIndex(for: entries)
-    try? await Task.sleep(for: .milliseconds(50))
+    let task = LauncherContent.preheatSearchIndex(for: entries, systemNames: [])
+    await task.value
     #expect(LauncherContent.matches(in: entries, query: "wx").map(\.name) == ["微信"])
     #expect(LauncherContent.matches(in: entries, query: "weixin").map(\.name) == ["微信"])
     #expect(LauncherContent.matches(in: entries, query: "wyydfy").map(\.name) == ["网易有道翻译"])
     #expect(LauncherContent.matches(in: entries, query: "vsc").map(\.name) == ["Visual Studio Code"])
+    #expect(LauncherContent.matches(in: entries, query: "zzzz").isEmpty)
 }
